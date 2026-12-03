@@ -182,14 +182,14 @@ fn read_track(path: &Path, mtime: u64) -> Option<LocalTrack> {
     };
     let lossless = matches!(format.as_str(), "FLAC" | "ALAC" | "WAV" | "AIFF" | "CAF");
     let gain = tag
-        .and_then(|t| t.get_string(&lofty::tag::ItemKey::ReplayGainTrackGain))
+        .and_then(|t| t.get_string(lofty::tag::ItemKey::ReplayGainTrackGain))
         .and_then(|s| s.trim().trim_end_matches("dB").trim().replace(',', ".").parse::<f32>().ok())
         .unwrap_or(0.0);
     let artist = get(&|t| t.artist().map(|s| s.to_string()));
     Some(LocalTrack {
         id: id_of(&p),
         title: Some(get(&|t| t.title().map(|s| s.to_string()))).filter(|s| !s.is_empty()).unwrap_or(stem),
-        album_artist: Some(get(&|t| t.get_string(&lofty::tag::ItemKey::AlbumArtist).map(|s| s.to_string())))
+        album_artist: Some(get(&|t| t.get_string(lofty::tag::ItemKey::AlbumArtist).map(|s| s.to_string())))
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| artist.clone()),
         artist,
@@ -199,7 +199,7 @@ fn read_track(path: &Path, mtime: u64) -> Option<LocalTrack> {
             .or_else(|| path.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().to_string()))
             .unwrap_or_default(),
         genre: get(&|t| t.genre().map(|s| s.to_string())),
-        year: tag.and_then(|t| t.year()).unwrap_or(0),
+        year: tag.and_then(|t| t.date()).map(|d| d.year as u32).unwrap_or(0),
         track: tag.and_then(|t| t.track()).unwrap_or(0),
         disc: tag.and_then(|t| t.disk()).unwrap_or(0),
         duration: props.duration().as_secs_f64(),
@@ -261,5 +261,5 @@ pub fn local_lyrics(path: &str) -> Option<String> {
     }
     let tagged = lofty::read_from_path(path).ok()?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
-    tag.get_string(&lofty::tag::ItemKey::Lyrics).map(|s| s.to_string())
+    tag.get_string(lofty::tag::ItemKey::Lyrics).map(|s| s.to_string())
 }

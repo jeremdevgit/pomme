@@ -15,13 +15,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{Decoder, DecoderOptions};
+use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
-use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 use symphonia::core::units::Time;
 
 /// Fréquences centrales de l'égaliseur (Hz).
@@ -170,7 +169,7 @@ impl Eq {
 
 struct Track {
     format: Box<dyn FormatReader>,
-    decoder: Box<dyn Decoder>,
+    decoder: Box<dyn AudioDecoder>,
     track_id: u32,
     rate: u32,
     resampler: Option<Async<f32>>,
@@ -187,38 +186,31 @@ fn open(path: &str, out_rate: u32, eq: &EqSettings) -> Result<(Track, AudioEvent
     if let Some(ext) = std::path::Path::new(path).extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
-    let fmt_opts = FormatOptions {
-        enable_gapless: true,
-        ..Default::default()
-    };
-    let probed = symphonia::default::get_probe()
-        .format(&hint, mss, &fmt_opts, &MetadataOptions::default())
+    // le gapless (retrait du début et de la fin ajoutés par l'encodeur) est géré par Symphonia
+    let format = symphonia::default::get_probe()
+        .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
         .map_err(|e| format!("Format non pris en charge : {e}"))?;
-    let format = probed.format;
-    let track = format.default_track().ok_or("Aucune piste audio")?;
-    let p = &track.codec_params;
+    let track = format.default_track(TrackType::Audio).ok_or("Aucune piste audio")?;
+    let p = track.codec_params.as_ref().and_then(|c| c.audio()).ok_or("Aucune piste audio")?;
     let rate = p.sample_rate.unwrap_or(44100);
-    let duration = match (p.n_frames, p.time_base) {
-        (Some(n), Some(tb)) => {
-            let t = tb.calc_time(n);
-            t.seconds as f64 + t.frac
-        }
-        (Some(n), None) => n as f64 / rate as f64,
+    let duration = match (track.num_frames, track.time_base, track.duration) {
+        (_, Some(tb), Some(d)) => tb.calc_duration(d).map(|t| t.as_secs_f64()).unwrap_or(0.0),
+        (Some(n), _, _) => n as f64 / rate as f64,
         _ => 0.0,
     };
     let codec = symphonia::default::get_codecs()
-        .get_codec(p.codec)
-        .map(|c| c.short_name.to_uppercase())
+        .get_audio_decoder(p.codec)
+        .map(|c| c.codec.info.short_name.to_uppercase())
         .unwrap_or_default();
     let info = AudioEvent::Loaded {
         duration,
         rate,
         bits: p.bits_per_sample.unwrap_or(0),
-        channels: p.channels.map(|c| c.count() as u32).unwrap_or(2),
+        channels: p.channels.as_ref().map(|c| c.count() as u32).unwrap_or(2),
         codec,
     };
     let decoder = symphonia::default::get_codecs()
-        .make(p, &DecoderOptions::default())
+        .make_audio_decoder(p, &AudioDecoderOptions::default())
         .map_err(|e| format!("Décodeur indisponible : {e}"))?;
     let track_id = track.id;
     let resampler = (rate != out_rate).then(|| make_resampler(rate, out_rate));
@@ -266,13 +258,13 @@ impl Track {
     fn next(&mut self) -> Option<Vec<f32>> {
         loop {
             let packet = match self.format.next_packet() {
-                Ok(p) => p,
-                Err(_) => {
+                Ok(Some(p)) => p,
+                Ok(None) | Err(_) => {
                     self.done = true;
                     return self.flush();
                 }
             };
-            if packet.track_id() != self.track_id {
+            if packet.track_id != self.track_id {
                 continue;
             }
             let decoded = match self.decoder.decode(&packet) {
@@ -283,11 +275,9 @@ impl Track {
                     return self.flush();
                 }
             };
-            let spec = *decoded.spec();
-            let ch = spec.channels.count().max(1);
-            let mut sb = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
-            sb.copy_interleaved_ref(decoded);
-            let s = sb.samples();
+            let ch = decoded.spec().channels().count().max(1);
+            let mut s = vec![0.0f32; decoded.samples_interleaved()];
+            decoded.copy_to_slice_interleaved(&mut s);
             let frames = s.len() / ch;
             // vers la stéréo : mono dupliqué, multicanal réduit aux deux premiers
             let mut planar = vec![Vec::with_capacity(frames), Vec::with_capacity(frames)];
@@ -338,7 +328,7 @@ impl Track {
     }
 
     fn seek(&mut self, secs: f64) {
-        let t = Time::new(secs.max(0.0) as u64, secs.max(0.0).fract());
+        let t = Time::try_from_secs_f64(secs.max(0.0)).unwrap_or_default();
         let _ = self.format.seek(
             SeekMode::Accurate,
             SeekTo::Time {
