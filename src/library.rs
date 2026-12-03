@@ -253,13 +253,124 @@ fn folder_cover(track: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Paroles d'un fichier local : .lrc à côté du morceau, sinon étiquette.
+/// Paroles d'un fichier local : .lrc à côté du morceau, sinon paroles
+/// synchronisées de l'étiquette (SYLT), sinon paroles de l'étiquette.
 pub fn local_lyrics(path: &str) -> Option<String> {
     let lrc = Path::new(path).with_extension("lrc");
-    if let Ok(s) = std::fs::read_to_string(&lrc) {
-        return Some(s);
+    if let Some(text) = read_lrc_file(&lrc) {
+        return Some(text);
+    }
+    if let Some(text) = synced_tag_lyrics(path) {
+        return Some(text);
     }
     let tagged = lofty::read_from_path(path).ok()?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
-    tag.get_string(lofty::tag::ItemKey::Lyrics).map(|s| s.to_string())
+    tag.get_string(lofty::tag::ItemKey::Lyrics).map(|s| s.to_string()).filter(|s| !s.trim().is_empty())
+}
+
+/// Contenu d'un fichier .lrc (taille bornée, BOM et UTF-16 gérés) ; `None` si absent ou vide.
+fn read_lrc_file(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?.take(crate::lrc::MAX_BYTES).read_to_end(&mut bytes).ok()?;
+    Some(crate::lrc::decode(&bytes)).filter(|s| !s.trim().is_empty())
+}
+
+/// Paroles synchronisées (trame SYLT, horodatées en millisecondes) d'un MP3, converties en LRC.
+fn synced_tag_lyrics(path: &str) -> Option<String> {
+    use lofty::config::ParseOptions;
+    use lofty::id3::v2::{Frame, SynchronizedTextFrame, TimestampFormat};
+    use lofty::mpeg::MpegFile;
+    let ext = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
+    if ext != "mp3" {
+        return None;
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    let mpeg = MpegFile::read_from(&mut file, ParseOptions::new()).ok()?;
+    for frame in mpeg.id3v2()? {
+        let Frame::Binary(b) = frame else { continue };
+        if frame.id_str() != "SYLT" {
+            continue;
+        }
+        if let Ok(sylt) = SynchronizedTextFrame::parse(&b.data, b.flags()) {
+            if sylt.timestamp_format == TimestampFormat::MS && !sylt.content.is_empty() {
+                return Some(crate::lrc::from_sync_ms(&sylt.content));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lofty::config::WriteOptions;
+    use lofty::id3::v2::{BinaryFrame, FrameId, Id3v2Tag, SyncTextContentType, SynchronizedTextFrame, TimestampFormat};
+    use lofty::TextEncoding;
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pomme-lrc-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Faux MP3 : quelques trames MPEG1 couche 3 silencieuses, 128 kb/s, 44,1 kHz.
+    fn fake_mp3(path: &Path, tag: Option<Id3v2Tag>) {
+        let mut data = Vec::new();
+        for _ in 0..8 {
+            let mut f = vec![0u8; 417];
+            f[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
+            data.extend(f);
+        }
+        std::fs::write(path, data).unwrap();
+        if let Some(t) = tag {
+            t.save_to_path(path, WriteOptions::default()).unwrap();
+        }
+    }
+
+    #[test]
+    fn lrc_a_cote_du_morceau_avec_bom() {
+        let d = temp("bom");
+        let song = d.join("été 日本.mp3");
+        fake_mp3(&song, None);
+        std::fs::write(song.with_extension("lrc"), b"\xEF\xBB\xBF[00:01.00]Bonjour\r\n[00:02.50]Monde").unwrap();
+        let t = local_lyrics(&song.to_string_lossy()).unwrap();
+        assert!(t.starts_with("[00:01.00]Bonjour"), "BOM retiré : {t:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lrc_vide_ou_absent_donne_aucune_parole() {
+        let d = temp("vide");
+        let song = d.join("a.mp3");
+        fake_mp3(&song, None);
+        assert_eq!(local_lyrics(&song.to_string_lossy()), None);
+        std::fs::write(song.with_extension("lrc"), b"  \n").unwrap();
+        assert_eq!(local_lyrics(&song.to_string_lossy()), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn paroles_synchronisees_de_l_etiquette_sylt() {
+        let d = temp("sylt");
+        let song = d.join("b.mp3");
+        let frame = SynchronizedTextFrame::new(
+            TextEncoding::UTF8,
+            *b"fra",
+            TimestampFormat::MS,
+            SyncTextContentType::Lyrics,
+            None,
+            vec![(1000, "Un".into()), (2500, "Deux".into())],
+        );
+        let mut tag = Id3v2Tag::new();
+        tag.insert(lofty::id3::v2::Frame::Binary(BinaryFrame::new(
+            FrameId::new("SYLT").unwrap(),
+            frame.as_bytes(WriteOptions::default()).unwrap(),
+        )));
+        fake_mp3(&song, Some(tag));
+        let t = local_lyrics(&song.to_string_lossy()).unwrap();
+        assert_eq!(t, "[00:01.00]Un\n[00:02.50]Deux\n");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

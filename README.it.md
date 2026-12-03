@@ -29,7 +29,7 @@ Apple Music e i tuoi file audio nella stessa finestra, in un'app di circa dieci 
 
 - **Apple Music** (abbonamento richiesto): Ascolta ora, Esplora, Radio, la tua libreria e playlist, ricerca, creazione di playlist.
 - **I tuoi file**: FLAC, ALAC, MP3, AAC/M4A, Ogg Vorbis, WAV, AIFF, CAF, MKA… con copertine, album e artisti; trascina e rilascia; riproduzione ad alta risoluzione.
-- **Testi sincronizzati** a schermo intero (Apple Music, o LRCLIB per i brani locali — disattivabile).
+- **Testi sincronizzati** a schermo intero (Apple Music; per i brani locali prima un file `.lrc` accanto al brano o i testi incorporati, poi LRCLIB — disattivabile).
 - **Equalizzatore** a 10 bande con preset, normalizzazione del volume, scelta dell'uscita audio, qualità di riproduzione.
 - **Mini player**, timer di spegnimento, tasti multimediali e controlli di Windows, area di notifica, avvio automatico.
 - **Stato Discord** e **streaming di rete** verso un ricevitore compatibile sulla stessa rete (Windows 11), se vuoi.

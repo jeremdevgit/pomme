@@ -961,14 +961,25 @@ function parseTTML(xml) {
   if (!lines.some(l => l.t > 0)) return { plain: true, lines };
   return { plain: false, lines: withGaps(lines) };
 }
+/** Texte LRC → lignes { t, e, text }. Prend en charge plusieurs horodatages par ligne,
+ *  [offset:±ms], les balises [ar:…]/[ti:…] (ignorées), les mots horodatés <mm:ss.xx>,
+ *  le BOM et les fins de ligne \r\n, \r ou \n. Une ligne vide termine la ligne précédente. */
 function parseLRC(text) {
   const lines = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const tags = [...raw.matchAll(/\[(\d+):(\d+(?:[.:]\d+)?)\]/g)];
+  let offset = 0;
+  for (const raw of String(text ?? '').replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)) {
+    const off = raw.match(/^\s*\[offset:\s*([+-]?\d+)\s*\]/i);
+    if (off) { offset = +off[1] / 1000; continue; }
+    const tags = [...raw.matchAll(/\[(\d+):(\d{1,2}(?:[.:]\d+)?)\]/g)];
     if (!tags.length) continue;
-    const body = raw.replace(/\[[^\]]*\]/g, '').replace(/<\d+:\d+(?:\.\d+)?>/g, '').trim();
-    for (const m of tags) lines.push({ t: +m[1] * 60 + parseFloat(m[2].replace(':', '.')), text: body });
+    const body = raw.replace(/\[[^\]]*\]/g, '').replace(/<\d+:\d+(?:[.:]\d+)?>/g, '').trim();
+    for (const m of tags) {
+      const t = +m[1] * 60 + parseFloat(m[2].replace(':', '.'));
+      if (Number.isFinite(t)) lines.push({ t, text: body });
+    }
   }
+  // un décalage positif avance les paroles (convention LRC)
+  for (const l of lines) l.t = Math.max(0, l.t - offset);
   lines.sort((a, b) => a.t - b.t);
   for (let i = 0; i < lines.length; i++) lines[i].e = lines[i + 1]?.t ?? lines[i].t + 5;
   return { plain: false, lines: withGaps(lines.filter(l => l.text)) };

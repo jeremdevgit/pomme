@@ -17,6 +17,7 @@ mod glass;
 mod install;
 mod langue;
 mod library;
+mod lrc;
 mod media;
 mod net;
 mod network_audio;

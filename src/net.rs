@@ -22,8 +22,28 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
+/// Texte LRC : au moins une ligne commence par un horodatage `[mm:ss…]`
+/// (les étiquettes `[ar:…]` ou `[offset:…]` ne comptent pas).
 fn is_synced(s: &str) -> bool {
-    s.lines().filter(|l| l.trim_start().starts_with('[') && l.contains(':')).count() >= 3
+    s.lines().any(|l| {
+        let t = l.trim_start().trim_start_matches('\u{feff}');
+        t.strip_prefix('[').is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()) && r.contains(':'))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_synced;
+
+    #[test]
+    fn detecte_les_paroles_horodatees() {
+        assert!(is_synced("[00:01.00]a"));
+        assert!(is_synced("[ar:X]\n[offset:200]\n[01:02:50]b"));
+        assert!(is_synced("\u{feff}[00:01]a"));
+        assert!(!is_synced("[ar:X]\n[ti:Y]\nparoles simples"));
+        assert!(!is_synced(""));
+        assert!(!is_synced("Couplet [1: refrain]"));
+    }
 }
 
 /// `{ synced, plain, source }` (synced = texte LRC horodaté)
