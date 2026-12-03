@@ -15,10 +15,11 @@ pub struct LyricsRequest {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(8))
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(8)))
         .user_agent(concat!("Pomme/", env!("CARGO_PKG_VERSION"), " (lecteur de musique libre)"))
         .build()
+        .into()
 }
 
 fn is_synced(s: &str) -> bool {
@@ -49,9 +50,9 @@ pub fn lyrics(r: &LyricsRequest) -> Value {
         req = req.query("album_name", &r.album);
     }
     if r.duration > 0.0 {
-        req = req.query("duration", &format!("{}", r.duration.round() as u64));
+        req = req.query("duration", format!("{}", r.duration.round() as u64));
     }
-    let found = req.call().ok().and_then(|res| res.into_string().ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()));
+    let found = req.call().ok().and_then(|res| res.into_body().read_to_string().ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()));
     let found = found.filter(|v| v["syncedLyrics"].is_string() || v["plainLyrics"].is_string()).or_else(|| {
         // recherche plus souple (titre et artiste seulement)
         a.get("https://lrclib.net/api/search")
@@ -59,7 +60,7 @@ pub fn lyrics(r: &LyricsRequest) -> Value {
             .query("artist_name", &r.artist)
             .call()
             .ok()
-            .and_then(|res| res.into_string().ok().and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok()))
+            .and_then(|res| res.into_body().read_to_string().ok().and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok()))
             .and_then(|list| {
                 list.iter()
                     .find(|v| v["syncedLyrics"].is_string())

@@ -1,5 +1,13 @@
 # Historique des versions
 
+## Non publié / Unreleased
+
+- Dépendances mises à jour : cookie 0.18.3 (RUSTSEC-2026-0594), url 2.5.9, ureq 3, lofty 0.25, symphonia 0.6, tray-icon 0.28, mdns-sd 0.22, wry 0.58, tao 0.38, wasapi 0.28, cidermill-airplay 0.2, windows-sys 0.101, rubato 5.1. `windows` reste en 0.62, version imposée par webview2-com et wry.
+
+### English
+
+- Dependency updates: cookie 0.18.3 (RUSTSEC-2026-0594), url 2.5.9, ureq 3, lofty 0.25, symphonia 0.6, tray-icon 0.28, mdns-sd 0.22, wry 0.58, tao 0.38, wasapi 0.28, cidermill-airplay 0.2, windows-sys 0.101, rubato 5.1. `windows` stays at 0.62, the version required by webview2-com and wry.
+
 ## 0.4.0 — 2026-11-08 — Lecture et diffusion réseau expérimentale
 
 - Paroles plein écran : remplissage blanc net des mots, 30 mises à jour maximum par seconde, taille réglable et mouvements réduits.

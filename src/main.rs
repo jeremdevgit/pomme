@@ -116,7 +116,7 @@ fn make_tray() -> Option<tray_icon::TrayIcon> {
             post(UserEvent::Tray("open"));
         }
     }));
-    MenuEvent::set_event_handler(Some(|e: MenuEvent| {
+    MenuEvent::set_event_handler(Some(std::sync::Arc::new(|e: MenuEvent| {
         let a = match e.id.0.as_str() {
             "open" => "open",
             "toggle" => "toggle",
@@ -125,7 +125,7 @@ fn make_tray() -> Option<tray_icon::TrayIcon> {
             _ => "quit",
         };
         post(UserEvent::Tray(a));
-    }));
+    })));
     let menu = Menu::new();
     let _ = menu.append_items(&[
         &MenuItem::with_id("open", langue::tr("Ouvrir Pomme"), true, None),
