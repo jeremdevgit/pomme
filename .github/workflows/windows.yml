@@ -41,6 +41,7 @@ jobs:
         run: |
           node tests/security-js.cjs
           node tests/player-js.cjs
+          node tests/lrc-js.cjs
 
       - name: Tests Rust (diffusion et sécurité des trames)
         run: cargo test --locked

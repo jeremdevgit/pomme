@@ -22,8 +22,38 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
+/// Texte LRC : au moins un horodatage `[m:ss]`, `[m:ss.xx]` ou `[m:ss:xx]` (même règle que
+/// `parseLRC` dans ui/app.js ; `[ar:…]`, `[offset:…]` ou `[2:Refrain]` ne comptent pas).
 fn is_synced(s: &str) -> bool {
-    s.lines().filter(|l| l.trim_start().starts_with('[') && l.contains(':')).count() >= 3
+    s.split('[').skip(1).any(|r| {
+        let Some((inner, _)) = r.split_once(']') else { return false };
+        let Some((min, rest)) = inner.split_once(':') else { return false };
+        let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+        let (sec, frac) = match rest.find(['.', ':']) {
+            Some(i) => (&rest[..i], Some(&rest[i + 1..])),
+            None => (rest, None),
+        };
+        digits(min) && (1..=2).contains(&sec.len()) && digits(sec) && frac.is_none_or(digits)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_synced;
+
+    #[test]
+    fn detecte_les_paroles_horodatees() {
+        assert!(is_synced("[00:01.00]a"));
+        assert!(is_synced("[ar:X]\n[offset:200]\n[01:02:50]b"));
+        assert!(is_synced("\u{feff}[00:01]a"));
+        assert!(!is_synced("[ar:X]\n[ti:Y]\nparoles simples"));
+        assert!(!is_synced(""));
+        assert!(!is_synced("Couplet [1: refrain]"));
+        assert!(!is_synced("[2:Chorus]\nparoles simples"));
+        assert!(!is_synced("[00:xx]a\n[1:234]b\n[1:02.]c"));
+        assert!(is_synced("[00:01.123]a"));
+        assert!(is_synced("[ar:X]\n[2:Chorus]\n[00:01]a"));
+    }
 }
 
 /// `{ synced, plain, source }` (synced = texte LRC horodaté)

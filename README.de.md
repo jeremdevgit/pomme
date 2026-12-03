@@ -29,7 +29,7 @@ Apple Music und deine eigenen Audiodateien im selben Fenster, in einer App von r
 
 - **Apple Music** (Abo erforderlich): Jetzt hören, Entdecken, Radio, deine Mediathek und Playlists, Suche, Playlists erstellen.
 - **Deine Dateien**: FLAC, ALAC, MP3, AAC/M4A, Ogg Vorbis, WAV, AIFF, CAF, MKA … mit Covern, Alben und Künstlern; Drag & Drop; Hi-Res-Wiedergabe.
-- **Synchronisierte Songtexte** im Vollbild (Apple Music oder LRCLIB für lokale Titel – abschaltbar).
+- **Synchronisierte Songtexte** im Vollbild (Apple Music; bei lokalen Titeln zuerst eine `.lrc`-Datei neben dem Titel oder eingebettete Texte, dann LRCLIB – abschaltbar).
 - 10-Band-**Equalizer** mit Voreinstellungen, Lautstärkeausgleich, Wahl des Audioausgangs, Wiedergabequalität.
 - **Miniplayer**, Sleep-Timer, Medientasten und Windows-Steuerung, Infobereich, Autostart.
 - Optional **Discord-Status** und **Netzwerk-Streaming** zu einem kompatiblen Empfänger im selben Netz (Windows 11).

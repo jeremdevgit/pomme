@@ -839,8 +839,10 @@ const lyrics = {
   receive(msg) {
     if (msg.key !== this.key) return;
     const l = msg.lyrics;
-    if (l?.synced) this.set(msg.key, parseLRC(l.synced), l.source);
-    else if (l?.plain) this.set(msg.key, { plain: true, lines: l.plain.split(/\r?\n/).map(text => ({ t: 0, text })) }, l.source);
+    // paroles synchronisées si parseLRC y trouve des lignes, sinon paroles simples
+    const synced = l?.synced ? parseLRC(l.synced) : null;
+    if (synced?.lines.length) this.set(msg.key, synced, l.source);
+    else if (l?.plain) this.set(msg.key, plainLyrics(l.plain), l.source);
     else this.set(msg.key, null);
   },
   set(key, data, source) {
@@ -961,17 +963,32 @@ function parseTTML(xml) {
   if (!lines.some(l => l.t > 0)) return { plain: true, lines };
   return { plain: false, lines: withGaps(lines) };
 }
+/** Texte LRC → lignes { t, e, text }. Prend en charge plusieurs horodatages par ligne,
+ *  [offset:±ms], les balises [ar:…]/[ti:…] (ignorées), les mots horodatés <mm:ss.xx>,
+ *  le BOM et les fins de ligne \r\n, \r ou \n. Une ligne vide termine la ligne précédente. */
 function parseLRC(text) {
   const lines = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const tags = [...raw.matchAll(/\[(\d+):(\d+(?:[.:]\d+)?)\]/g)];
+  let offset = 0;
+  for (const raw of String(text ?? '').replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)) {
+    const off = raw.match(/^\s*\[offset:\s*([+-]?\d+)\s*\]/i);
+    if (off) { const o = +off[1] / 1000; offset = Number.isFinite(o) ? Math.max(-3600, Math.min(3600, o)) : 0; continue; }
+    const tags = [...raw.matchAll(/\[(\d+):(\d{1,2}(?:[.:]\d+)?)\]/g)];
     if (!tags.length) continue;
-    const body = raw.replace(/\[[^\]]*\]/g, '').replace(/<\d+:\d+(?:\.\d+)?>/g, '').trim();
-    for (const m of tags) lines.push({ t: +m[1] * 60 + parseFloat(m[2].replace(':', '.')), text: body });
+    const body = raw.replace(/\[\d+:\d{1,2}(?:[.:]\d+)?\]/g, '').replace(/<\d+:\d+(?:[.:]\d+)?>/g, '').trim();
+    for (const m of tags) {
+      const t = +m[1] * 60 + parseFloat(m[2].replace(':', '.'));
+      if (Number.isFinite(t)) lines.push({ t, text: body });
+    }
   }
+  // un décalage positif avance les paroles (convention LRC)
+  for (const l of lines) l.t = Math.max(0, l.t - offset);
   lines.sort((a, b) => a.t - b.t);
   for (let i = 0; i < lines.length; i++) lines[i].e = lines[i + 1]?.t ?? lines[i].t + 5;
   return { plain: false, lines: withGaps(lines.filter(l => l.text)) };
+}
+/** Paroles simples (non horodatées) : une ligne par fin de ligne \r\n, \r ou \n. */
+function plainLyrics(text) {
+  return { plain: true, lines: String(text ?? '').split(/\r\n|\r|\n/).map(text => ({ t: 0, text })) };
 }
 /** Passages instrumentaux (plus de 7 s sans paroles) : « • • • ». */
 function withGaps(lines) {
