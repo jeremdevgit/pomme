@@ -22,12 +22,18 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-/// Texte LRC : au moins une ligne commence par un horodatage `[mm:ss…]`
-/// (les étiquettes `[ar:…]` ou `[offset:…]` ne comptent pas).
+/// Texte LRC : au moins un horodatage `[m:ss]`, `[m:ss.xx]` ou `[m:ss:xx]` (même règle que
+/// `parseLRC` dans ui/app.js ; `[ar:…]`, `[offset:…]` ou `[2:Refrain]` ne comptent pas).
 fn is_synced(s: &str) -> bool {
-    s.lines().any(|l| {
-        let t = l.trim_start().trim_start_matches('\u{feff}');
-        t.strip_prefix('[').is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()) && r.contains(':'))
+    s.split('[').skip(1).any(|r| {
+        let Some((inner, _)) = r.split_once(']') else { return false };
+        let Some((min, rest)) = inner.split_once(':') else { return false };
+        let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+        let (sec, frac) = match rest.find(['.', ':']) {
+            Some(i) => (&rest[..i], Some(&rest[i + 1..])),
+            None => (rest, None),
+        };
+        digits(min) && (1..=2).contains(&sec.len()) && digits(sec) && frac.is_none_or(digits)
     })
 }
 
@@ -43,6 +49,10 @@ mod tests {
         assert!(!is_synced("[ar:X]\n[ti:Y]\nparoles simples"));
         assert!(!is_synced(""));
         assert!(!is_synced("Couplet [1: refrain]"));
+        assert!(!is_synced("[2:Chorus]\nparoles simples"));
+        assert!(!is_synced("[00:xx]a\n[1:234]b\n[1:02.]c"));
+        assert!(is_synced("[00:01.123]a"));
+        assert!(is_synced("[ar:X]\n[2:Chorus]\n[00:01]a"));
     }
 }
 

@@ -32,14 +32,22 @@ fn stamp(ms: u32) -> String {
 }
 
 /// Texte LRC d'une liste (millisecondes, texte) issue d'une étiquette SYLT.
-/// Les lignes vides sont conservées (elles marquent une pause), triées par instant.
+/// Les entrées sont souvent des syllabes (karaoké) : une nouvelle ligne ne
+/// commence que lorsque le texte débute par `\n` ou `\r` (norme ID3) ; sinon
+/// il est ajouté à la ligne en cours. Triées par instant (tri stable).
 pub fn from_sync_ms(content: &[(u32, String)]) -> String {
-    let mut rows: Vec<(u32, String)> = content
-        .iter()
-        .map(|(t, s)| (*t, s.replace(['\r', '\n'], " ").trim().to_string()))
-        .collect();
+    let mut rows: Vec<&(u32, String)> = content.iter().collect();
     rows.sort_by_key(|r| r.0);
-    rows.iter().map(|(t, s)| format!("{}{}\n", stamp(*t), s)).collect()
+    let mut lines: Vec<(u32, String)> = Vec::new();
+    for (t, s) in rows {
+        let new_line = s.starts_with(['\n', '\r']);
+        let text = s.replace(['\r', '\n'], " ");
+        match lines.last_mut() {
+            Some(last) if !new_line => last.1.push_str(&text),
+            _ => lines.push((*t, text)),
+        }
+    }
+    lines.iter().map(|(t, s)| format!("{}{}\n", stamp(*t), s.trim())).collect()
 }
 
 #[cfg(test)]
@@ -84,8 +92,17 @@ mod tests {
 
     #[test]
     fn sylt_vers_lrc_trie_et_nettoye() {
-        let c = vec![(5000, "deux\n".to_string()), (1500, "un".to_string()), (9000, String::new())];
+        let c = vec![(5000, "\ndeux ".to_string()), (1500, "un".to_string()), (9000, "\n".to_string())];
         assert_eq!(from_sync_ms(&c), "[00:01.50]un\n[00:05.00]deux\n[00:09.00]\n");
         assert_eq!(from_sync_ms(&[]), "");
+    }
+
+    #[test]
+    fn sylt_syllabique_regroupe_en_lignes() {
+        let c: Vec<(u32, String)> = [(1000, "Ha"), (1300, "ppy "), (1600, "birth"), (1900, "day"), (3000, "\nTo "), (3400, "you"), (5000, "\r\nEnd")]
+            .iter()
+            .map(|(t, s)| (*t, s.to_string()))
+            .collect();
+        assert_eq!(from_sync_ms(&c), "[00:01.00]Happy birthday\n[00:03.00]To you\n[00:05.00]End\n");
     }
 }

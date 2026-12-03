@@ -255,13 +255,15 @@ fn folder_cover(track: &Path) -> Option<PathBuf> {
 
 /// Paroles d'un fichier local : .lrc à côté du morceau, sinon paroles
 /// synchronisées de l'étiquette (SYLT), sinon paroles de l'étiquette.
+/// Un MP3 est lu une seule fois (SYLT et USLT).
 pub fn local_lyrics(path: &str) -> Option<String> {
     let lrc = Path::new(path).with_extension("lrc");
     if let Some(text) = read_lrc_file(&lrc) {
         return Some(text);
     }
-    if let Some(text) = synced_tag_lyrics(path) {
-        return Some(text);
+    let is_mp3 = Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("mp3"));
+    if is_mp3 {
+        return mp3_tag_lyrics(path);
     }
     let tagged = lofty::read_from_path(path).ok()?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
@@ -276,29 +278,34 @@ fn read_lrc_file(path: &Path) -> Option<String> {
     Some(crate::lrc::decode(&bytes)).filter(|s| !s.trim().is_empty())
 }
 
-/// Paroles synchronisées (trame SYLT, horodatées en millisecondes) d'un MP3, converties en LRC.
-fn synced_tag_lyrics(path: &str) -> Option<String> {
+/// Paroles de l'étiquette ID3v2 d'un MP3 (lecture unique) : SYLT en millisecondes
+/// converti en LRC (de préférence le type « paroles »), sinon USLT.
+fn mp3_tag_lyrics(path: &str) -> Option<String> {
     use lofty::config::ParseOptions;
-    use lofty::id3::v2::{Frame, SynchronizedTextFrame, TimestampFormat};
+    use lofty::id3::v2::{Frame, SyncTextContentType, SynchronizedTextFrame, TimestampFormat};
     use lofty::mpeg::MpegFile;
-    let ext = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
-    if ext != "mp3" {
-        return None;
-    }
     let mut file = std::fs::File::open(path).ok()?;
     let mpeg = MpegFile::read_from(&mut file, ParseOptions::new()).ok()?;
-    for frame in mpeg.id3v2()? {
-        let Frame::Binary(b) = frame else { continue };
-        if frame.id_str() != "SYLT" {
-            continue;
-        }
-        if let Ok(sylt) = SynchronizedTextFrame::parse(&b.data, b.flags()) {
-            if sylt.timestamp_format == TimestampFormat::MS && !sylt.content.is_empty() {
-                return Some(crate::lrc::from_sync_ms(&sylt.content));
+    let tag = mpeg.id3v2()?;
+    let mut synced: Vec<SynchronizedTextFrame> = Vec::new();
+    let mut plain: Option<String> = None;
+    for frame in tag {
+        match frame {
+            Frame::Binary(b) if frame.id_str() == "SYLT" => {
+                if let Ok(sylt) = SynchronizedTextFrame::parse(&b.data, b.flags()) {
+                    if sylt.timestamp_format == TimestampFormat::MS && !sylt.content.is_empty() {
+                        synced.push(sylt);
+                    }
+                }
             }
+            Frame::UnsynchronizedText(u) if plain.is_none() && !u.content.trim().is_empty() => {
+                plain = Some(u.content.to_string());
+            }
+            _ => {}
         }
     }
-    None
+    let best = synced.iter().find(|s| s.content_type == SyncTextContentType::Lyrics).or(synced.first());
+    best.map(|s| crate::lrc::from_sync_ms(&s.content)).or(plain)
 }
 
 #[cfg(test)]
@@ -361,7 +368,7 @@ mod tests {
             TimestampFormat::MS,
             SyncTextContentType::Lyrics,
             None,
-            vec![(1000, "Un".into()), (2500, "Deux".into())],
+            vec![(1000, "Un".into()), (2500, "\nDeux".into())],
         );
         let mut tag = Id3v2Tag::new();
         tag.insert(lofty::id3::v2::Frame::Binary(BinaryFrame::new(
@@ -371,6 +378,26 @@ mod tests {
         fake_mp3(&song, Some(tag));
         let t = local_lyrics(&song.to_string_lossy()).unwrap();
         assert_eq!(t, "[00:01.00]Un\n[00:02.50]Deux\n");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn sylt_frame(kind: SyncTextContentType, content: Vec<(u32, String)>) -> lofty::id3::v2::Frame<'static> {
+        let f = SynchronizedTextFrame::new(TextEncoding::UTF8, *b"fra", TimestampFormat::MS, kind, None, content);
+        lofty::id3::v2::Frame::Binary(BinaryFrame::new(FrameId::new("SYLT").unwrap(), f.as_bytes(WriteOptions::default()).unwrap()))
+    }
+
+    #[test]
+    fn sylt_syllabique_et_preference_du_type_paroles() {
+        let d = temp("syl");
+        let song = d.join("c.mp3");
+        let other = vec![(500, "Chords".to_string())];
+        let syl: Vec<(u32, String)> = [(1000, "Ha"), (1300, "ppy"), (2000, "\nto"), (2300, " you")].iter().map(|(t, s)| (*t, s.to_string())).collect();
+        let mut tag = Id3v2Tag::new();
+        tag.insert(sylt_frame(SyncTextContentType::Chord, other));
+        tag.insert(sylt_frame(SyncTextContentType::Lyrics, syl));
+        fake_mp3(&song, Some(tag));
+        let t = local_lyrics(&song.to_string_lossy()).unwrap();
+        assert_eq!(t, "[00:01.00]Happy\n[00:02.00]to you\n");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

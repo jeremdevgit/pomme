@@ -3,15 +3,12 @@
 ## Non publié / Unreleased
 
 - Dépendances mises à jour : cookie 0.18.3 (RUSTSEC-2026-0594), url 2.5.9, ureq 3, lofty 0.25, symphonia 0.6, tray-icon 0.28, mdns-sd 0.22, wry 0.58, tao 0.38, wasapi 0.28, cidermill-airplay 0.2, windows-sys 0.101, rubato 5.1. `windows` reste en 0.62, version imposée par webview2-com et wry.
-
 - Paroles locales synchronisées : lecture d'un fichier `.lrc` du même nom à côté du morceau (UTF-8 avec ou sans BOM, UTF-16), sinon des paroles synchronisées de l'étiquette ID3 (SYLT) des MP3, sinon des paroles de l'étiquette, puis LRCLIB. L'analyse LRC gère plusieurs horodatages par ligne, `[offset:]`, les lignes vides et les mots horodatés ; un fichier d'une seule ligne horodatée est désormais synchronisé.
-- AirPlay : cidermill-airplay passe en 0.2 (même diffusion audio temps réel avec association temporaire ; association par PIN et Apple TV non intégrées).
 
 ### English
 
 - Dependency updates: cookie 0.18.3 (RUSTSEC-2026-0594), url 2.5.9, ureq 3, lofty 0.25, symphonia 0.6, tray-icon 0.28, mdns-sd 0.22, wry 0.58, tao 0.38, wasapi 0.28, cidermill-airplay 0.2, windows-sys 0.101, rubato 5.1. `windows` stays at 0.62, the version required by webview2-com and wry.
 - Synced lyrics for local files: reads a same-named `.lrc` file next to the song (UTF-8 with or without BOM, UTF-16), then the synced lyrics (ID3 SYLT) of MP3 tags, then the tag's plain lyrics, then LRCLIB. The LRC parser handles several timestamps per line, `[offset:]`, blank lines and word timestamps; a file with a single timestamped line is now treated as synced.
-- AirPlay: cidermill-airplay moves to 0.2 (same realtime audio with transient pairing; PIN pairing and Apple TV are not wired in).
 
 ## 0.4.0 — 2026-11-08 — Lecture et diffusion réseau expérimentale
 
