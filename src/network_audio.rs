@@ -194,7 +194,8 @@ fn capture(
     struct Com;
     impl Drop for Com {
         fn drop(&mut self) {
-            deinitialize();
+            // SAFETY : appelé une seule fois, sur le fil qui a initialisé COM ci-dessus
+            unsafe { deinitialize() };
         }
     }
     let _com = Com;
