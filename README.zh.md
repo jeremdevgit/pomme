@@ -47,7 +47,7 @@ Apple Music 和你自己的音频文件在同一个窗口里，应用只有约�
 ## 隐私
 
 - **无遥测，无需 Pomme 账号。** 你的 Apple Music 会话保存在本机的 Pomme 配置中。
-- 会连接的服务：Apple Music；本地歌词使用 LRCLIB（只发送歌名和艺人，可关闭）；开启状态显示时在本机连接 Discord。只有在你选择设备后才会开始网络串流。
+- 会连接的服务：Apple Music；本地歌词使用 LRCLIB（只发送歌名和艺人，可关闭）；GitHub 用于自动更新（api.github.com、github.com、objects.githubusercontent.com；安装前验证签名，可关闭）；开启状态显示时在本机连接 Discord。只有在你选择设备后才会开始网络串流。
 - Pomme 不内置任何 Apple 密钥：与 Apple 的网页播放器一样，它使用 music.apple.com 公开发布的令牌。
 
 ## 从源码构建

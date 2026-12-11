@@ -47,7 +47,7 @@ Configuration : Windows 10 ou 11 avec WebView2 (inclus dans Windows 11). Pas de 
 ## Confidentialité
 
 - **Ni télémétrie, ni compte Pomme.** Votre session Apple Music reste dans le profil de Pomme sur votre PC.
-- Services contactés : Apple Music ; LRCLIB pour les paroles locales (titre et artiste seulement, désactivable) ; Discord en local si le statut est activé. La diffusion réseau ne démarre qu'après le choix d'un appareil.
+- Services contactés : Apple Music ; LRCLIB pour les paroles locales (titre et artiste seulement, désactivable) ; GitHub pour les mises à jour automatiques (api.github.com, github.com, objects.githubusercontent.com ; signature vérifiée avant installation, désactivable) ; Discord en local si le statut est activé. La diffusion réseau ne démarre qu'après le choix d'un appareil.
 - Pomme n'embarque aucune clé Apple : comme le lecteur web d'Apple, il utilise le jeton public publié par music.apple.com.
 
 ## Compiler

@@ -47,7 +47,7 @@ Apple Music と手持ちの音楽ファイルをひとつのウインドウで�
 ## プライバシー
 
 - **テレメトリーなし、Pomme のアカウントも不要。** Apple Music のセッションは PC 上の Pomme プロファイルに保存されます。
-- 接続するサービス：Apple Music、ローカル曲の歌詞用 LRCLIB（曲名とアーティストのみ送信、オフ可）、ステータスを有効にした場合はローカルの Discord。ネットワーク配信はデバイスを選ぶまで始まりません。
+- 接続するサービス：Apple Music、ローカル曲の歌詞用 LRCLIB（曲名とアーティストのみ送信、オフ可）、自動アップデート用の GitHub（api.github.com、github.com、objects.githubusercontent.com。インストール前に署名を検証、オフ可）、ステータスを有効にした場合はローカルの Discord。ネットワーク配信はデバイスを選ぶまで始まりません。
 - Pomme は Apple の鍵を同梱していません。Apple の Web プレーヤーと同じく、music.apple.com が公開しているトークンを使います。
 
 ## ソースからビルド

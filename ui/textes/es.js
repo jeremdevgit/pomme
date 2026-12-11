@@ -236,5 +236,18 @@ window.TEXTES = Object.assign(window.TEXTES || {}, { es: {
   "Diffusion active": "Transmisión activa",
   "Diffusion impossible": "Error de transmisión",
   "Diffusion arrêtée": "Transmisión detenida",
+  "Version {version} disponible": "Versión {version} disponible",
+  "Installer": "Instalar",
+  "Plus tard": "Más tarde",
+  "Téléchargement… {pct} %": "Descargando… {pct} %",
+  "Installation de la mise à jour : Pomme va se relancer.": "Instalando la actualización: Pomme se reiniciará.",
+  "Mises à jour": "Actualizaciones",
+  "Rechercher les mises à jour automatiquement": "Buscar actualizaciones automáticamente",
+  "Rechercher maintenant": "Buscar ahora",
+  "Pomme est à jour.": "Pomme está actualizado.",
+  "Impossible de vérifier les mises à jour (connexion ?).": "No se pudo buscar actualizaciones (¿conexión?).",
+  "Mise à jour refusée : signature absente ou invalide.": "Actualización rechazada: firma ausente o no válida.",
+  "Mise à jour impossible.": "No se pudo actualizar.",
+  "Les mises à jour sont téléchargées depuis GitHub et vérifiées par signature avant installation.": "Las actualizaciones se descargan de GitHub y se verifica su firma antes de instalarlas.",
 
 } });

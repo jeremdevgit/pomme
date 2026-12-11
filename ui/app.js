@@ -241,7 +241,49 @@ async function apiAll(path, onPage, max = 5000) {
 
 // ── bibliothèque locale et réglages natifs ───────────────────────────────
 const local = { tracks: [], folders: [], byId: new Map(), scanning: false };
-const app = { closeToTray: true, autostart: false, gpu: true, discord: true, discordId: '', version: '', devices: [] };
+const app = { closeToTray: true, autostart: false, gpu: true, discord: true, discordId: '', autoUpdate: true, version: '', devices: [] };
+
+// ── mises à jour (vérifiées par signature côté natif ; texte réseau affiché en texte brut) ──
+const updater = {
+  later: '',          // version masquée par « Plus tard » jusqu'au prochain lancement
+  manual: false,
+  error: { network: 'Impossible de vérifier les mises à jour (connexion ?).', signature: 'Mise à jour refusée : signature absente ou invalide.', invalid: 'Mise à jour impossible.' },
+  bar(on) { $('#update-bar').hidden = !on; },
+  recv(m) {
+    const bar = $('#update-bar');
+    if (m.state === 'available') {
+      const asked = this.manual; this.manual = false;
+      if (m.version === this.later && !asked) return;
+      this.version = String(m.version).slice(0, 40);
+      $('#ub-title').textContent = trad('Version {version} disponible', { version: this.version });
+      $('#ub-notes').textContent = String(m.notes || '').slice(0, 1500);
+      $('#ub-install').disabled = false; $('#ub-install').hidden = false; $('#ub-later').hidden = false;
+      $('#ub-prog').hidden = true;
+      this.bar(true);
+    } else if (m.state === 'progress') {
+      const p = Math.max(0, Math.min(100, Number(m.percent) || 0));
+      $('#ub-title').textContent = trad('Téléchargement… {pct} %', { pct: p });
+      $('#ub-prog').hidden = false; $('#ub-prog').style.setProperty('--p', p / 100);
+      $('#ub-install').hidden = true; $('#ub-later').hidden = true; $('#ub-notes').textContent = '';
+    } else if (m.state === 'installing') {
+      $('#ub-title').textContent = trad('Installation de la mise à jour : Pomme va se relancer.');
+      $('#ub-prog').hidden = true;
+    } else if (m.state === 'uptodate') {
+      if (this.manual) toast('Pomme est à jour.');
+      this.manual = false;
+    } else if (m.state === 'error') {
+      // silencieux, sauf après un clic sur « Rechercher maintenant » ou pendant une installation
+      if (this.manual || !bar.hidden) toast(this.error[m.reason] || this.error.invalid);
+      this.manual = false;
+      if (!bar.hidden) { $('#ub-install').hidden = false; $('#ub-later').hidden = false; $('#ub-prog').hidden = true; $('#ub-title').textContent = trad('Version {version} disponible', { version: this.version }); }
+    }
+  },
+  check() { this.manual = true; native('update.check', { manual: true }); },
+  install() { $('#ub-install').disabled = true; native('update.install'); },
+  postpone() { this.later = this.version; this.bar(false); },
+};
+$('#ub-install').onclick = () => updater.install();
+$('#ub-later').onclick = () => updater.postpone();
 
 // ── lecteur unifié (Apple Music ou fichiers locaux) ─────────────────────
 const player = {
@@ -1755,6 +1797,10 @@ const settings = {
       ${tg(store.get('onlineLyrics', true), 'id="olyr"', 'Chercher les paroles en ligne sur LRCLIB quand Apple n\'en fournit pas (envoie le titre et l\'artiste du morceau)')}
       ${tg(app.gpu, 'data-cfg="gpu"', 'Accélération graphique : défilement fluide à 144 Hz et plus (≈ 50 Mo de plus, au prochain lancement)')}
     </div><div class="muted" style="margin-top:10px">${trad('Raccourcis : Espace lecture/pause · Ctrl+←/→ morceau précédent/suivant · ←/→ ±5 s · ↑/↓ volume · Ctrl+F rechercher · L paroles plein écran · M mini-lecteur · Échap fermer')}</div></div>
+    <div class="card-box glass"><h2 style="margin-top:0">${trad('Mises à jour')}</h2><div class="stack">
+      ${tg(app.autoUpdate, 'data-cfg="autoUpdate"', 'Rechercher les mises à jour automatiquement')}
+      <div><button class="btn" id="upd-check">${trad('Rechercher maintenant')}</button></div>
+    </div><div class="muted" style="margin-top:10px">${trad('Les mises à jour sont téléchargées depuis GitHub et vérifiées par signature avant installation.')}</div></div>
     <div class="card-box glass"><h2 style="margin-top:0">Discord</h2><div class="stack">
       ${tg(app.discord, 'data-cfg="discord"', 'Afficher le morceau en cours sur Discord (titre, artiste, pochette, progression ; effacé en pause)')}
       <details class="muted"><summary style="cursor:pointer">${trad('Identifiant de votre application Discord')}</summary>
@@ -1793,6 +1839,7 @@ const settings = {
     $('#rescan').onclick = () => { native('local.rescan'); local.scanning = true; $('#scan-state').textContent = trad('Analyse…'); };
     $$('[data-rm]', v).forEach(b => b.onclick = () => native('local.removeFolder', { folder: b.dataset.rm }));
     $$('[data-cfg]', v).forEach(el => el.onclick = () => { const k = el.dataset.cfg; app[k] = !app[k]; native('config', { [k]: app[k] }); this.render(v); });
+    $('#upd-check').onclick = () => updater.check();
     $('#dcid').onchange = e => { const id = e.target.value.replace(/\D/g, '').slice(0, 24); e.target.value = id; app.discordId = id; native('config', { discordId: id }); toast(id ? 'Discord : application enregistrée' : 'Discord : application de Pomme rétablie'); };
     $('#dcdev').onclick = () => native('openExternal', { url: 'https://discord.com/developers/applications' });
     $('#acct').onclick = signIn;
@@ -1808,9 +1855,10 @@ window.pomme = {
   recv(m) {
     switch (m.type) {
       case 'config':
-        Object.assign(app, { closeToTray: m.closeToTray, autostart: m.autostart, gpu: m.gpu, discord: m.discord, discordId: m.discordId || '', version: m.version });
+        Object.assign(app, { closeToTray: m.closeToTray, autostart: m.autostart, gpu: m.gpu, discord: m.discord, discordId: m.discordId || '', autoUpdate: m.autoUpdate !== false, version: m.version });
         if (router.view === 'settings') router.render();
         break;
+      case 'update': updater.recv(m); break;
       case 'devices': {
         const list = m.list || [];
         const changed = list.join('\n') !== app.devices.join('\n');

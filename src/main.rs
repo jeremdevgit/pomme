@@ -23,6 +23,7 @@ mod net;
 mod network_audio;
 mod setup;
 mod sys;
+mod update;
 
 use audio::{AudioEvent, Cmd as AudioCmd, Engine};
 use library::Library;
@@ -144,6 +145,9 @@ fn make_tray() -> Option<tray_icon::TrayIcon> {
     }
     b.build().ok()
 }
+
+/// Réglage « Rechercher les mises à jour automatiquement » (lu par la boucle de vérification).
+static AUTO_UPDATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 fn data_dir() -> std::path::PathBuf {
     std::env::var_os("LOCALAPPDATA")
@@ -274,6 +278,9 @@ fn main() {
         move |action: &str| send(json!({ "type": "mediaKey", "action": action }))
     });
 
+    AUTO_UPDATE.store(cfg.auto_update, std::sync::atomic::Ordering::Relaxed);
+    update::schedule(&AUTO_UPDATE);
+
     let presence = discord::Presence::new(cfg.discord, cfg.discord_id.clone());
 
     // instance de test : exécute %TEMP%\pomme_cmd.js quand il apparaît (pilotage des tests)
@@ -336,6 +343,10 @@ fn main() {
                     if let Some(b) = v["gpu"].as_bool() {
                         cfg.gpu = b;
                     }
+                    if let Some(b) = v["autoUpdate"].as_bool() {
+                        cfg.auto_update = b;
+                        AUTO_UPDATE.store(b, std::sync::atomic::Ordering::Relaxed);
+                    }
                     if let Some(b) = v["discord"].as_bool() {
                         cfg.discord = b;
                     }
@@ -359,7 +370,7 @@ fn main() {
                     let c = &cfg;
                     let _ = webview.evaluate_script(&format!(
                         "window.pomme&&pomme.recv({})",
-                        json!({ "type": "config", "gpu": c.gpu, "closeToTray": c.close_to_tray, "autostart": c.autostart, "discord": c.discord, "discordId": c.discord_id, "version": env!("CARGO_PKG_VERSION") })
+                        json!({ "type": "config", "gpu": c.gpu, "closeToTray": c.close_to_tray, "autostart": c.autostart, "discord": c.discord, "discordId": c.discord_id, "autoUpdate": c.auto_update, "version": env!("CARGO_PKG_VERSION") })
                     ));
                 }
                 handle(&v, &webview, &engine, &library, &mut controls, &proxy, &window);
@@ -627,6 +638,8 @@ fn handle(
                 }
             }
         }
+        "update.check" => update::check(v["manual"].as_bool().unwrap_or(false)),
+        "update.install" => update::install(),
         "network.scan" => network_audio::scan(),
         "network.start" => network_audio::start(s("id")),
         "network.stop" => network_audio::stop(),

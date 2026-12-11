@@ -47,7 +47,7 @@ Voraussetzungen: Windows 10 oder 11 mit WebView2 (in Windows 11 enthalten). Kein
 ## Datenschutz
 
 - **Keine Telemetrie, kein Pomme-Konto.** Deine Apple-Music-Sitzung bleibt im Pomme-Profil auf deinem PC.
-- Kontaktierte Dienste: Apple Music; LRCLIB für lokale Songtexte (nur Titel und Künstler, abschaltbar); Discord lokal, wenn der Status aktiv ist. Netzwerk-Streaming startet erst nach Auswahl eines Geräts.
+- Kontaktierte Dienste: Apple Music; LRCLIB für lokale Songtexte (nur Titel und Künstler, abschaltbar); GitHub für automatische Updates (api.github.com, github.com, objects.githubusercontent.com; Signatur wird vor der Installation geprüft, abschaltbar); Discord lokal, wenn der Status aktiv ist. Netzwerk-Streaming startet erst nach Auswahl eines Geräts.
 - Pomme enthält keinen Apple-Schlüssel: Wie Apples Web-Player nutzt es das öffentliche Token von music.apple.com.
 
 ## Selbst bauen

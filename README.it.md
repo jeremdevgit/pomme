@@ -47,7 +47,7 @@ Requisiti: Windows 10 o 11 con WebView2 (incluso in Windows 11). Nessun certific
 ## Privacy
 
 - **Niente telemetria, niente account Pomme.** La sessione di Apple Music resta nel profilo di Pomme sul tuo PC.
-- Servizi contattati: Apple Music; LRCLIB per i testi locali (solo titolo e artista, disattivabile); Discord in locale se lo stato è attivo. Lo streaming di rete parte solo dopo aver scelto un dispositivo.
+- Servizi contattati: Apple Music; LRCLIB per i testi locali (solo titolo e artista, disattivabile); GitHub per gli aggiornamenti automatici (api.github.com, github.com, objects.githubusercontent.com; firma verificata prima dell'installazione, disattivabile); Discord in locale se lo stato è attivo. Lo streaming di rete parte solo dopo aver scelto un dispositivo.
 - Pomme non include alcuna chiave Apple: come il player web di Apple, usa il token pubblico pubblicato da music.apple.com.
 
 ## Compilare
