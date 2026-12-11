@@ -18,6 +18,7 @@ const INDEX: &str = include_str!("../ui/index.html");
 const STYLE: &str = include_str!("../ui/style.css");
 const APP: &str = include_str!("../ui/app.js");
 const LANGUE: &str = include_str!("../ui/langue.js");
+const LOGIQUE: &str = include_str!("../ui/logique.js");
 const CHARGEUR: &str = include_str!("../ui/textes-chargeur.js");
 // traductions : seule celle de la langue choisie est chargée
 const TEXTES: [(&str, &str); 7] = [
@@ -44,6 +45,7 @@ fn resolve(path: &str) -> Option<(Vec<u8>, &'static str, &'static str)> {
         "" | "index.html" => (INDEX.as_bytes().to_vec(), "text/html; charset=utf-8", no_cache),
         "style.css" => (STYLE.as_bytes().to_vec(), "text/css; charset=utf-8", no_cache),
         "app.js" => (APP.as_bytes().to_vec(), "text/javascript; charset=utf-8", no_cache),
+        "logique.js" => (LOGIQUE.as_bytes().to_vec(), "text/javascript; charset=utf-8", no_cache),
         "langue.js" => (LANGUE.as_bytes().to_vec(), "text/javascript; charset=utf-8", no_cache),
         "textes-chargeur.js" => (CHARGEUR.as_bytes().to_vec(), "text/javascript; charset=utf-8", no_cache),
         p if p.starts_with("textes/") => {

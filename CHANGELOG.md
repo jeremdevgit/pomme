@@ -4,11 +4,21 @@
 
 - Mise à jour automatique signée : vérification 10 s après le lancement puis toutes les 24 h (désactivable dans les réglages, bouton « Rechercher maintenant »), bandeau « Version X disponible » avec les nouveautés en texte brut, téléchargement avec progression, vérification de la signature minisign (clé publique intégrée), puis installation silencieuse et relance de Pomme en gardant bibliothèque, réglages et session. Une version non strictement plus récente, un installateur sans signature ou à signature invalide, un nom de fichier inattendu ou une taille supérieure à 200 Mo sont refusés. La signature est liée au numéro de version annoncé (un ancien installateur ne peut pas être rejoué comme nouvelle version). Si l'installation échoue, l'ancienne version est relancée et un bandeau l'explique au lancement suivant, avec un lien vers la version. Seule connexion ajoutée : GitHub.
 - Dernière installation manuelle : la version qui contient ce système (cette version-ci) doit être installée à la main ; les suivantes se mettront à jour toutes seules.
+- Bibliothèque : analyse incrémentale sur la taille et la date (index ancien migré sans relecture), lecture des étiquettes en parallèle, fichiers illisibles mémorisés et non relus tant qu'ils ne changent pas, dossiers réseau ou lecteurs déconnectés conservés (« injoignable »), envoi à l'interface par lots de 2 500 titres, surveillance des dossiers (ajouts, modifications et suppressions appliqués sans nouvelle analyse), miniatures de pochettes en cache disque borné à 150 Mo.
+- File d'attente modifiable (glisser-déposer, retrait, « lire ensuite »), « Lire ensuite » / « Lire plus tard » pour les fichiers locaux ; Apple Music et fichiers locaux ne se mélangent pas dans une file.
+- Fondu enchaîné réglable de 0 à 12 s entre fichiers locaux (désactivé par défaut, lecture sans coupure inchangée).
+- « Récemment écoutés » (local, désactivable et effaçable), recherche commune Apple Music + fichiers locaux classée ensemble, fenêtre des raccourcis clavier (touche `?`, `Q` pour la file).
+- Couleurs d'ambiance tirées de la pochette (teintes franches, cache, fondu par opacité), fond du bandeau de mise à jour et des notifications sur une variable de thème.
 
 ### English
 
 - Signed automatic updates: a check 10 s after launch and then every 24 h (can be turned off in settings, with a "Check now" button), a "Version X available" banner with the release notes as plain text, download with progress, minisign signature verification (embedded public key), then a silent install and restart of Pomme keeping your library, settings and session. A version that is not strictly newer, an installer with a missing or invalid signature, an unexpected file name or a size above 200 MB are all refused. The signature is bound to the announced version number (an old installer can't be replayed as a new version). If the install fails, the old version is relaunched and a banner explains it on the next launch, with a link to the release. The only added connection is GitHub.
 - Last manual install: the version that contains this system (this one) has to be installed by hand; later ones will update themselves.
+- Library: incremental scan on size and date (old index migrated without re-reading), parallel tag reading, unreadable files remembered and not re-read until they change, network folders or disconnected drives kept ("unreachable"), delivery to the interface in batches of 2,500 songs, folder watching (additions, changes and removals applied without a new scan), cover thumbnails in a disk cache capped at 150 MB.
+- Editable queue (drag and drop, remove, "play next"), "Play next" / "Play later" for local files; Apple Music and local files never share one queue.
+- Adjustable crossfade from 0 to 12 s between local files (off by default, gapless playback unchanged).
+- "Recently played" (local, can be turned off and cleared), combined Apple Music + local search ranked together, keyboard shortcuts window (`?` key, `Q` for the queue).
+- Ambient colors taken from the cover (vivid hues, cache, opacity fade), update banner and toast background on a theme variable.
 
 ## 0.5.1 — 2026-12-11 — Sécurité / Security
 
