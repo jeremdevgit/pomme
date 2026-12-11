@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const root = path.resolve(__dirname, '..');
 const app = fs.readFileSync(path.join(root, 'ui/app.js'), 'utf8');
 const start = app.indexOf('const shortcuts = {'), from = app.indexOf('list: [', start);
-const list = vm.runInNewContext('(' + app.slice(from + 6, app.indexOf('],\n  open()', from) + 1) + ')');
+const list = vm.runInNewContext('(' + app.slice(from + 6, from + app.slice(from).search(/\],\s*open\(\)/) + 1) + ')');
 assert.ok(list.length >= 8);
 for (const lang of ['en', 'es', 'de', 'it', 'pt', 'zh', 'ja']) {
   const window = {};
