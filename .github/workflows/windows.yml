@@ -1,6 +1,6 @@
 # Construit l'installateur Windows sur les serveurs de GitHub :
 #  - à chaque envoi sur main : vérification de la compilation (installateur téléchargeable dans l'onglet Actions) ;
-#  - à chaque publication d'une version (Release) : l'installateur et son empreinte SHA-256 y sont ajoutés.
+#  - à chaque publication d'une version (Release) : l'installateur, sa signature (mise à jour automatique) et son empreinte SHA-256 y sont ajoutés.
 name: Windows
 
 on:
@@ -42,6 +42,7 @@ jobs:
           node tests/security-js.cjs
           node tests/player-js.cjs
           node tests/lrc-js.cjs
+          node tests/update-js.cjs
 
       - name: Tests Rust (diffusion et sécurité des trames)
         run: cargo test --locked
@@ -65,9 +66,22 @@ jobs:
         with:
           name: Pomme-Setup
           path: dist
+      - name: Signature de l'installateur (mise à jour automatique)
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATE_SIGNING_KEY_PASSWORD }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # seule la publication d'une version signe : les secrets n'existent dans aucun autre job
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw "Secret UPDATE_SIGNING_KEY absent : l'installateur ne peut pas etre signe, version non publiee." }
+          # CLI épinglée ; la version annoncée est liée à la signature (commentaire signé)
+          $version = $env:RELEASE_TAG -replace '^v', ''
+          npx --yes @tauri-apps/cli@2.13.0 signer sign --app-version $version dist/Pomme-Setup.exe
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path dist/Pomme-Setup.exe.sig)) { throw "Echec de la signature de Pomme-Setup.exe" }
       - name: Ajout des fichiers vérifiés à la version publiée
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload --repo "$env:GITHUB_REPOSITORY" --clobber -- "$env:RELEASE_TAG" dist/Pomme-Setup.exe dist/SHA256SUMS.txt
+        run: gh release upload --repo "$env:GITHUB_REPOSITORY" --clobber -- "$env:RELEASE_TAG" dist/Pomme-Setup.exe dist/Pomme-Setup.exe.sig dist/SHA256SUMS.txt

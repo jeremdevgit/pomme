@@ -1,5 +1,15 @@
 # Historique des versions
 
+## Non publié
+
+- Mise à jour automatique signée : vérification 10 s après le lancement puis toutes les 24 h (désactivable dans les réglages, bouton « Rechercher maintenant »), bandeau « Version X disponible » avec les nouveautés en texte brut, téléchargement avec progression, vérification de la signature minisign (clé publique intégrée), puis installation silencieuse et relance de Pomme en gardant bibliothèque, réglages et session. Une version non strictement plus récente, un installateur sans signature ou à signature invalide, un nom de fichier inattendu ou une taille supérieure à 200 Mo sont refusés. La signature est liée au numéro de version annoncé (un ancien installateur ne peut pas être rejoué comme nouvelle version). Si l'installation échoue, l'ancienne version est relancée et un bandeau l'explique au lancement suivant, avec un lien vers la version. Seule connexion ajoutée : GitHub.
+- Dernière installation manuelle : la version qui contient ce système (cette version-ci) doit être installée à la main ; les suivantes se mettront à jour toutes seules.
+
+### English
+
+- Signed automatic updates: a check 10 s after launch and then every 24 h (can be turned off in settings, with a "Check now" button), a "Version X available" banner with the release notes as plain text, download with progress, minisign signature verification (embedded public key), then a silent install and restart of Pomme keeping your library, settings and session. A version that is not strictly newer, an installer with a missing or invalid signature, an unexpected file name or a size above 200 MB are all refused. The signature is bound to the announced version number (an old installer can't be replayed as a new version). If the install fails, the old version is relaunched and a banner explains it on the next launch, with a link to the release. The only added connection is GitHub.
+- Last manual install: the version that contains this system (this one) has to be installed by hand; later ones will update themselves.
+
 ## 0.5.1 — 2026-12-11 — Sécurité / Security
 
 - `serde_json` 1.0.157 : corrige RUSTSEC-2026-0649, RUSTSEC-2026-0650 et RUSTSEC-2026-0659 (lecture de JSON non fiable). `serde` 1.0.230 (la 1.0.229 a été retirée). Aucune nouvelle fonctionnalité.

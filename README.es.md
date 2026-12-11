@@ -33,6 +33,7 @@ Apple Music y tus propios archivos de audio en la misma ventana, en una app de u
 - **Ecualizador** de 10 bandas con preajustes, normalización de volumen, elección de salida de audio, calidad de reproducción.
 - **Minirreproductor**, temporizador, teclas multimedia y controles de Windows, área de notificación, inicio con Windows.
 - **Estado de Discord** y **transmisión por red** a un receptor compatible de la misma red (Windows 11), si quieres.
+- **Biblioteca rápida**: análisis incremental (solo se releen los archivos modificados), vigilancia de carpetas, miniaturas de carátulas en caché, 50 000 canciones sin ralentizaciones; **cola editable** (arrastrar y soltar, quitar, «reproducir a continuación»), **fundido** ajustable (0–12 s), **escuchado recientemente**, búsqueda conjunta de Apple Music y archivos locales, atajos de teclado (tecla `?`).
 
 <p><img src="captures/en/album.jpg" alt="Un álbum" width="49%"> <img src="captures/en/reglages.jpg" alt="Ajustes" width="49%"></p>
 
@@ -47,7 +48,7 @@ Requisitos: Windows 10 u 11 con WebView2 (incluido en Windows 11). Sin certifica
 ## Privacidad
 
 - **Sin telemetría ni cuenta de Pomme.** Tu sesión de Apple Music se queda en el perfil de Pomme en tu PC.
-- Servicios contactados: Apple Music; LRCLIB para letras locales (solo título y artista, desactivable); Discord en local si el estado está activado. La transmisión por red solo empieza tras elegir un dispositivo.
+- Servicios contactados: Apple Music; LRCLIB para letras locales (solo título y artista, desactivable); GitHub para las actualizaciones automáticas (api.github.com, github.com, objects.githubusercontent.com, release-assets.githubusercontent.com; firma verificada antes de instalar, desactivable); Discord en local si el estado está activado. La transmisión por red solo empieza tras elegir un dispositivo.
 - Pomme no incluye ninguna clave de Apple: como el reproductor web de Apple, usa el token público publicado por music.apple.com.
 
 ## Compilar

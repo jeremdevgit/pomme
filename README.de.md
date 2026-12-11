@@ -33,6 +33,7 @@ Apple Music und deine eigenen Audiodateien im selben Fenster, in einer App von r
 - 10-Band-**Equalizer** mit Voreinstellungen, Lautstärkeausgleich, Wahl des Audioausgangs, Wiedergabequalität.
 - **Miniplayer**, Sleep-Timer, Medientasten und Windows-Steuerung, Infobereich, Autostart.
 - Optional **Discord-Status** und **Netzwerk-Streaming** zu einem kompatiblen Empfänger im selben Netz (Windows 11).
+- **Schnelle Mediathek**: inkrementeller Scan (nur geänderte Dateien werden neu gelesen), Ordnerüberwachung, zwischengespeicherte Cover-Vorschaubilder, 50 000 Titel ohne Verzögerung; **bearbeitbare Warteschlange** (Ziehen und Ablegen, Entfernen, „als Nächstes spielen“), einstellbare **Überblendung** (0–12 s), **zuletzt gehört**, gemeinsame Suche in Apple Music und lokalen Dateien, Tastenkürzel (Taste `?`).
 
 <p><img src="captures/en/album.jpg" alt="Ein Album" width="49%"> <img src="captures/en/reglages.jpg" alt="Einstellungen" width="49%"></p>
 
@@ -47,7 +48,7 @@ Voraussetzungen: Windows 10 oder 11 mit WebView2 (in Windows 11 enthalten). Kein
 ## Datenschutz
 
 - **Keine Telemetrie, kein Pomme-Konto.** Deine Apple-Music-Sitzung bleibt im Pomme-Profil auf deinem PC.
-- Kontaktierte Dienste: Apple Music; LRCLIB für lokale Songtexte (nur Titel und Künstler, abschaltbar); Discord lokal, wenn der Status aktiv ist. Netzwerk-Streaming startet erst nach Auswahl eines Geräts.
+- Kontaktierte Dienste: Apple Music; LRCLIB für lokale Songtexte (nur Titel und Künstler, abschaltbar); GitHub für automatische Updates (api.github.com, github.com, objects.githubusercontent.com, release-assets.githubusercontent.com; Signatur wird vor der Installation geprüft, abschaltbar); Discord lokal, wenn der Status aktiv ist. Netzwerk-Streaming startet erst nach Auswahl eines Geräts.
 - Pomme enthält keinen Apple-Schlüssel: Wie Apples Web-Player nutzt es das öffentliche Token von music.apple.com.
 
 ## Selbst bauen

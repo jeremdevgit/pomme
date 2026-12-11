@@ -33,6 +33,7 @@ Apple Music and your own audio files in the same window, in an app of about ten 
 - 10-band **equalizer** with presets, volume normalization, audio output choice, playback quality.
 - **Mini player**, sleep timer, media keys and Windows controls, notification area, launch at startup.
 - Optional **Discord status** and **network streaming** to a compatible receiver on the same network (Windows 11).
+- **Fast library**: incremental scan (only changed files are re-read), folder watching, cached cover thumbnails, 50,000 songs without slowdown; **editable queue** (drag and drop, remove, "play next"), adjustable **crossfade** (0–12 s), **recently played**, combined Apple Music + local search, keyboard shortcuts (`?` key).
 
 <p><img src="captures/en/album.jpg" alt="An album" width="49%"> <img src="captures/en/reglages.jpg" alt="Settings" width="49%"></p>
 
@@ -47,7 +48,7 @@ Requirements: Windows 10 or 11 with WebView2 (built into Windows 11). Not signed
 ## Privacy
 
 - **No telemetry, no Pomme account.** Your Apple Music session stays in Pomme's profile on your PC.
-- Services contacted: Apple Music; LRCLIB for local lyrics (title and artist only, can be turned off); Discord locally if the status is on. Network streaming starts only after you pick a device.
+- Services contacted: Apple Music; LRCLIB for local lyrics (title and artist only, can be turned off); GitHub for automatic updates (api.github.com, github.com, objects.githubusercontent.com, release-assets.githubusercontent.com; signature checked before installing, can be turned off); Discord locally if the status is on. Network streaming starts only after you pick a device.
 - Pomme ships no Apple key: like Apple's web player, it uses the public token published by music.apple.com.
 
 ## Build from source

@@ -5,6 +5,7 @@
 
 use crate::install::{self, Options};
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -36,7 +37,20 @@ pub fn run(mode: Mode, args: &[String]) {
                 o.dir = d.clone();
             }
         }
-        std::process::exit(if install::install(&o, &|_| {}).is_ok() { 0 } else { 1 });
+        let ok = install::install(&o, &|_| {}).is_ok();
+        // mise à jour automatique : Pomme est relancé dans tous les cas (la nouvelle version, ou
+        // l'ancienne si la copie a échoué) ; un échec est signalé à l'utilisateur au lancement
+        if args.iter().any(|a| a == "--relance") {
+            if !ok {
+                crate::update::write_failure(&crate::data_dir());
+            }
+            let dir = install::installed_dir()
+                .filter(|d| d.join(install::APP_EXE).is_file())
+                .or_else(|| Some(PathBuf::from(&o.dir)).filter(|d| d.join(install::APP_EXE).is_file()))
+                .unwrap_or_else(install::default_dir);
+            let _ = std::process::Command::new(dir.join(install::APP_EXE)).current_dir(&dir).spawn();
+        }
+        std::process::exit(if ok { 0 } else { 1 });
     }
 
     let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();

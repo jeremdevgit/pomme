@@ -17,6 +17,8 @@ pub struct Config {
     pub discord: bool,
     /// identifiant de l'application Discord qui porte le nom et l'icône affichés
     pub discord_id: String,
+    /// recherche automatique des mises à jour (au lancement puis toutes les 24 h)
+    pub auto_update: bool,
 }
 
 /// Aucune application Discord par défaut : le statut demande un identifiant choisi par l'utilisateur.
@@ -30,6 +32,7 @@ impl Default for Config {
             autostart: false,
             discord: false,
             discord_id: DISCORD_ID.into(),
+            auto_update: true,
         }
     }
 }

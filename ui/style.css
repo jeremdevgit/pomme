@@ -326,6 +326,14 @@ select { font: inherit; color: var(--text); background: #1b1c29; border: 1px sol
 .empty h2 { color: var(--text); }
 .empty .btn { margin-top: 14px; }
 #toast { position: fixed; left: 50%; bottom: calc(var(--player) + 16px); transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 12px; background: #1e1f2c; border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(0, 0, 0, .4); z-index: 30; }
+#update-bar { position: fixed; right: 16px; top: 16px; width: min(380px, calc(100vw - 32px)); padding: 12px 14px; border-radius: 14px; z-index: 31; background: #1e1f2c; border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(0, 0, 0, .4); }
+#update-bar[hidden] { display: none; }
+.ub-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ub-actions { display: flex; gap: 8px; }
+#ub-notes { margin-top: 8px; max-height: 96px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+#ub-notes:empty { display: none; }
+#ub-prog { height: 4px; margin-top: 10px; border-radius: 2px; background: rgba(255, 255, 255, .15); overflow: hidden; }
+#ub-prog i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left; transform: scaleX(var(--p, 0)); }
 .spinner { width: 26px; height: 26px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .15); border-top-color: var(--accent); animation: spin .8s linear infinite; margin: 60px auto; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .menu { position: fixed; z-index: 25; padding: 6px; min-width: 220px; max-height: 70vh; overflow-y: auto; border-radius: 12px; background: #1e1f2e; border: 1px solid var(--line); box-shadow: 0 14px 40px rgba(0, 0, 0, .5); }

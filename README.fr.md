@@ -33,6 +33,7 @@ Apple Music et vos propres fichiers audio dans la même fenêtre, dans une appli
 - **Égaliseur** 10 bandes avec préréglages, normalisation du volume, choix de la sortie audio, qualité de lecture.
 - **Mini-lecteur**, minuterie de veille, touches multimédia et contrôles Windows, zone de notification, lancement au démarrage.
 - **Statut Discord** et **diffusion réseau** vers un récepteur compatible du même réseau (Windows 11), si vous le souhaitez.
+- **Bibliothèque rapide** : analyse incrémentale (seuls les fichiers modifiés sont relus), surveillance des dossiers, miniatures de pochettes en cache, 50 000 titres sans ralentissement ; **file d'attente modifiable** (glisser-déposer, retrait, « lire ensuite »), **fondu enchaîné** réglable (0–12 s), **récemment écoutés**, recherche commune Apple Music + fichiers locaux, raccourcis clavier (touche `?`).
 
 <p><img src="captures/album.jpg" alt="Un album" width="49%"> <img src="captures/reglages.jpg" alt="Réglages" width="49%"></p>
 
@@ -47,7 +48,7 @@ Configuration : Windows 10 ou 11 avec WebView2 (inclus dans Windows 11). Pas de 
 ## Confidentialité
 
 - **Ni télémétrie, ni compte Pomme.** Votre session Apple Music reste dans le profil de Pomme sur votre PC.
-- Services contactés : Apple Music ; LRCLIB pour les paroles locales (titre et artiste seulement, désactivable) ; Discord en local si le statut est activé. La diffusion réseau ne démarre qu'après le choix d'un appareil.
+- Services contactés : Apple Music ; LRCLIB pour les paroles locales (titre et artiste seulement, désactivable) ; GitHub pour les mises à jour automatiques (api.github.com, github.com, objects.githubusercontent.com, release-assets.githubusercontent.com ; signature vérifiée avant installation, désactivable) ; Discord en local si le statut est activé. La diffusion réseau ne démarre qu'après le choix d'un appareil.
 - Pomme n'embarque aucune clé Apple : comme le lecteur web d'Apple, il utilise le jeton public publié par music.apple.com.
 
 ## Compiler
