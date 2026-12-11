@@ -1,5 +1,10 @@
 # Historique des versions
 
+## 0.5.1 — 2026-12-11 — Sécurité / Security
+
+- `serde_json` 1.0.157 : corrige RUSTSEC-2026-0649, RUSTSEC-2026-0650 et RUSTSEC-2026-0659 (lecture de JSON non fiable). `serde` 1.0.230 (la 1.0.229 a été retirée). Aucune nouvelle fonctionnalité.
+- `serde_json` 1.0.157: fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659 (untrusted JSON parsing). `serde` 1.0.230 (1.0.229 was yanked). No new features.
+
 ## 0.5.0 — 2026-12-03 — Paroles synchronisées des fichiers locaux
 
 - Dépendances mises à jour : cookie 0.18.3 (RUSTSEC-2026-0594), url 2.5.9, ureq 3, lofty 0.25, symphonia 0.6, tray-icon 0.28, mdns-sd 0.22, wry 0.58, tao 0.38, wasapi 0.28, cidermill-airplay 0.2, windows-sys 0.101, rubato 5.1. `windows` reste en 0.62, version imposée par webview2-com et wry.
