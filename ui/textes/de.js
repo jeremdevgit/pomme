@@ -271,5 +271,8 @@ window.TEXTES = Object.assign(window.TEXTES || {}, { de: {
   "Les morceaux d'Apple Music ne peuvent pas être fondus : leur lecteur n'en donne pas l'accès. Désactivé par défaut ; la lecture sans coupure des albums reste intacte.": "Apple-Music-Titel lassen sich nicht überblenden: Deren Player erlaubt keinen Zugriff. Standardmäßig aus; die lückenlose Albumwiedergabe bleibt unverändert.",
   "Garder l'historique « Récemment écoutés » (sur cet ordinateur uniquement)": "Verlauf „Zuletzt gehört“ speichern (nur auf diesem Computer)",
   "injoignable : morceaux conservés": "nicht erreichbar: Titel bleiben erhalten",
+  "Espace": "Leertaste",
+  "Échap": "Esc",
+  "Ctrl": "Strg",
 
 } });

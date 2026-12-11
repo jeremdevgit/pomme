@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ctx = vm.createContext({});
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui/logique.js'), 'utf8') + ';this.api={fileNextIndex,fileMove,fileRemove,filePlayNext,filePlayLater,canQueueAcross,historyAdd,rankSongs,fadeSeconds,pickColors};', ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui/logique.js'), 'utf8') + ';this.api={fileNextIndex,fileMove,fileRemove,filePlayNext,filePlayLater,canQueueAcross,historyAdd,rankSongs,fadeSeconds,pickColors,fileLocate};', ctx);
 const A = ctx.api;
 const same = (a, b) => assert.equal(JSON.stringify(a), JSON.stringify(b));
 const mk = (n, index = 0) => ({ queue: Array.from({ length: n }, (_, i) => 'id' + i), order: Array.from({ length: n }, (_, i) => i), index });
@@ -90,6 +90,15 @@ same(A.rankSongs([{ title: null, artist: undefined }], 'a'), []);
 // durée du fondu
 assert.equal(A.fadeSeconds(-5), 0); assert.equal(A.fadeSeconds(99), 12); assert.equal(A.fadeSeconds('abc'), 0);
 assert.equal(A.fadeSeconds(undefined), 0); assert.equal(A.fadeSeconds(3.6), 4); assert.equal(A.fadeSeconds(null), 0);
+// le fondu s'est enchaîné sur un fichier : l'interface se cale sur lui, même si la file a bougé
+const q4 = mk(5, 1);
+assert.equal(A.fileLocate(q4, 'id2'), 2);
+assert.equal(A.fileLocate(q4, 'id0'), 0, 'répétition de toute la file : retour au début');
+assert.equal(A.fileLocate(q4, 'absent'), -1);
+A.fileMove(q4, 2, 4); // le suivant n'est plus id2
+assert.equal(A.fileLocate(q4, 'id2'), 4);
+assert.equal(A.fileLocate({ queue: [], order: [], index: -1 }, 'x'), -1);
+
 // couleurs d'ambiance : teinte franche plutôt que moyenne grise ; images grises, unies, vides
 const px = (...c) => c.flatMap(([r, g, b]) => [r, g, b, 255]);
 const sky = A.pickColors(px(...Array(40).fill([20, 20, 22]), ...Array(10).fill([240, 40, 60]), ...Array(10).fill([70, 90, 150])));

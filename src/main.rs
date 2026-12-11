@@ -57,6 +57,8 @@ pub enum UserEvent {
     Art(u64, Option<(Vec<u8>, &'static str)>),
     /// chemins modifiés dans les dossiers de musique (surveillance)
     LibraryChanged(Vec<std::path::PathBuf>),
+    /// lot de modifications trop gros pour être suivi : analyse incrémentale complète
+    LibraryRescan,
 }
 
 static PROXY: std::sync::OnceLock<Mutex<EventLoopProxy<UserEvent>>> = std::sync::OnceLock::new();
@@ -190,7 +192,7 @@ fn main() {
                 AudioEvent::Position(p) => format!("position {p:.2}"),
                 AudioEvent::Playing(p) => format!("lecture {p}"),
                 AudioEvent::Ended => "fin".into(),
-                AudioEvent::Advanced => "enchaîné".into(),
+                AudioEvent::Advanced(p) => format!("enchaîné {p}"),
                 AudioEvent::Error(e) => format!("erreur {e}"),
             })
         });
@@ -264,7 +266,7 @@ fn main() {
         .build(&window)
         .expect("moteur web");
     let library = Arc::new(Mutex::new(Library::load()));
-    watch::set(&library.lock().unwrap().folders.clone());
+    watch::set(&lock_lib(&library).folders.clone());
     assets::serve(&webview, library.clone());
     assets::guard_permissions(&webview);
     // l'interface n'est demandée qu'une fois le serveur intégré branché
@@ -389,6 +391,7 @@ fn main() {
             Event::UserEvent(UserEvent::AuthClosed) => auth::close(),
             Event::UserEvent(UserEvent::Art(n, art)) => assets::art_ready(n, art),
             Event::UserEvent(UserEvent::LibraryChanged(paths)) => library_changed(paths, &library, &proxy),
+            Event::UserEvent(UserEvent::LibraryRescan) => scan(&library, &proxy),
             Event::UserEvent(UserEvent::Eval(js)) => {
                 let js = js.trim_start_matches('\u{feff}');
                 if js.starts_with("//resize ") {
@@ -518,7 +521,7 @@ fn dropped(paths: Vec<std::path::PathBuf>, library: &Arc<Mutex<Library>>, proxy:
     let mut ids = Vec::new();
     let mut new_folder = false;
     {
-        let mut l = library.lock().unwrap();
+        let mut l = lock_lib(&library);
         for p in &paths {
             if p.is_dir() {
                 let d = p.to_string_lossy().to_string();
@@ -551,7 +554,7 @@ fn audio_event_json(e: AudioEvent) -> Value {
         AudioEvent::Position(p) => json!({ "type": "local.position", "position": p }),
         AudioEvent::Playing(p) => json!({ "type": "local.playing", "playing": p }),
         AudioEvent::Ended => json!({ "type": "local.ended" }),
-        AudioEvent::Advanced => json!({ "type": "local.advanced" }),
+        AudioEvent::Advanced(path) => json!({ "type": "local.advanced", "path": path }),
         AudioEvent::Error(e) => json!({ "type": "local.error", "message": e }),
     }
 }
@@ -581,28 +584,66 @@ fn send_library(lib: &Library, proxy: &EventLoopProxy<UserEvent>) {
     }
 }
 
-/// Surveillance : les ajouts, modifications et suppressions sont appliqués sans nouvelle analyse.
+/// Verrou de la bibliothèque : un verrou « empoisonné » (un fil a paniqué en le tenant) est récupéré
+/// au lieu de faire tomber l'application ; les données restent celles d'avant la panique.
+pub fn lock_lib(m: &Mutex<Library>) -> std::sync::MutexGuard<'_, Library> {
+    m.lock().unwrap_or_else(|e| {
+        test_log("bibliothèque : verrou récupéré après une panique");
+        e.into_inner()
+    })
+}
+
+/// Coordination entre l'analyse complète et la surveillance des dossiers.
+struct Coordination {
+    /// analyses complètes en cours
+    scans: u32,
+    /// lots de la surveillance reçus pendant une analyse : rejoués ensuite
+    parked: Vec<std::path::PathBuf>,
+}
+static COORD: Mutex<Coordination> = Mutex::new(Coordination { scans: 0, parked: Vec::new() });
+static CHANGES_TX: std::sync::OnceLock<std::sync::mpsc::Sender<Vec<std::path::PathBuf>>> = std::sync::OnceLock::new();
+
+/// Surveillance : les lots sont traités un par un, dans l'ordre, par un seul fil.
 fn library_changed(paths: Vec<std::path::PathBuf>, library: &Arc<Mutex<Library>>, proxy: &EventLoopProxy<UserEvent>) {
-    let lib = library.clone();
-    let p = proxy.clone();
-    std::thread::spawn(move || {
-        let folders = lib.lock().unwrap().folders.clone();
-        // lecture des étiquettes hors du verrou : la lecture et les commandes restent réactives
-        let changes = library::read_changes(&paths, &folders);
-        let mut g = lib.lock().unwrap();
-        if g.apply_changes(changes) {
-            g.save();
-            send_library(&g, &p);
-        }
+    let tx = CHANGES_TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<std::path::PathBuf>>();
+        let (lib, p) = (library.clone(), proxy.clone());
+        let _ = std::thread::Builder::new().name("pomme-changes".into()).spawn(move || {
+            for paths in rx {
+                process_changes(paths, &lib, &p);
+            }
+        });
+        tx
     });
+    let _ = tx.send(paths);
+}
+
+fn process_changes(paths: Vec<std::path::PathBuf>, lib: &Arc<Mutex<Library>>, p: &EventLoopProxy<UserEvent>) {
+    // le verrou de coordination reste tenu pendant le traitement : une analyse ne démarre pas entre-temps
+    let mut coord = COORD.lock().unwrap_or_else(|e| e.into_inner());
+    if coord.scans > 0 {
+        // analyse complète en cours : elle écraserait ces modifications, elles sont rejouées après
+        coord.parked.extend(paths);
+        return;
+    }
+    let folders = lock_lib(lib).folders.clone();
+    // lecture des étiquettes hors du verrou de la bibliothèque : lecture et commandes restent réactives
+    let changes = library::read_changes(&paths, &folders);
+    let mut g = lock_lib(lib);
+    if g.apply_changes(changes) {
+        g.save();
+        send_library(&g, p);
+    }
 }
 
 fn scan(library: &Arc<Mutex<Library>>, proxy: &EventLoopProxy<UserEvent>) {
     let lib = library.clone();
     let p = proxy.clone();
     std::thread::spawn(move || {
+        // attend la fin d'un lot en cours, puis met les suivants de côté
+        COORD.lock().unwrap_or_else(|e| e.into_inner()).scans += 1;
         let mut l = {
-            let g = lib.lock().unwrap();
+            let g = lock_lib(&lib);
             Library {
                 folders: g.folders.clone(),
                 tracks: g.tracks.clone(),
@@ -615,7 +656,7 @@ fn scan(library: &Arc<Mutex<Library>>, proxy: &EventLoopProxy<UserEvent>) {
             let _ = p.send_event(UserEvent::ToUi(json!({ "type": "scanProgress", "count": n })));
         };
         l.scan(&progress);
-        let mut g = lib.lock().unwrap();
+        let mut g = lock_lib(&lib);
         // dossiers ajoutés ou retirés pendant l'analyse : la liste actuelle fait foi
         l.folders = g.folders.clone();
         let folders = l.folders.clone();
@@ -625,6 +666,16 @@ fn scan(library: &Arc<Mutex<Library>>, proxy: &EventLoopProxy<UserEvent>) {
         l.save();
         send_library(&l, &p);
         *g = l;
+        drop(g);
+        // modifications signalées pendant l'analyse : appliquées maintenant
+        let parked = {
+            let mut c = COORD.lock().unwrap_or_else(|e| e.into_inner());
+            c.scans = c.scans.saturating_sub(1);
+            if c.scans == 0 { std::mem::take(&mut c.parked) } else { Vec::new() }
+        };
+        if !parked.is_empty() {
+            library_changed(parked, &lib, &p);
+        }
     });
 }
 
@@ -641,17 +692,17 @@ fn handle(
     let f = |k: &str| v[k].as_f64().unwrap_or(0.0);
     match v["cmd"].as_str().unwrap_or("") {
         "ready" => {
-            send_library(&library.lock().unwrap(), proxy);
+            send_library(&lock_lib(&library), proxy);
             // une fois par lancement : fichiers ajoutés ou retirés depuis (seuls les nouveaux sont relus)
             static STARTUP_SCAN: std::sync::Once = std::sync::Once::new();
-            if !library.lock().unwrap().folders.is_empty() {
+            if !lock_lib(&library).folders.is_empty() {
                 STARTUP_SCAN.call_once(|| scan(library, proxy));
             }
         }
         "local.addFolder" => {
             if let Some(dir) = glass::pick_folder(window.hwnd() as isize, langue::tr("Choisir un dossier de musique")) {
                 {
-                    let mut l = library.lock().unwrap();
+                    let mut l = lock_lib(&library);
                     if !l.folders.contains(&dir) {
                         l.folders.push(dir);
                     }
@@ -661,7 +712,7 @@ fn handle(
         }
         "local.removeFolder" => {
             let dir = s("folder");
-            let mut l = library.lock().unwrap();
+            let mut l = lock_lib(&library);
             l.folders.retain(|d| *d != dir);
             // comparaison par dossiers entiers : retirer « Musique » garde « Musique 2 »
             let remaining = l.folders.clone();
@@ -673,7 +724,7 @@ fn handle(
         }
         "local.rescan" => scan(library, proxy),
         "audio.load" => {
-            let found = library.lock().unwrap().find(&s("id")).map(|t| (t.path.clone(), t.gain));
+            let found = lock_lib(&library).find(&s("id")).map(|t| (t.path.clone(), t.gain));
             match found {
                 Some((path, gain)) => engine.send(AudioCmd::Load {
                     path,
@@ -689,9 +740,7 @@ fn handle(
         "audio.fade" => engine.send(AudioCmd::Crossfade(f("secs") as f32)),
         "audio.preload" => {
             // le morceau qui suivra : seul un fichier de la bibliothèque est préchargé
-            let next = library
-                .lock()
-                .unwrap()
+            let next = lock_lib(library)
                 .find(&s("id"))
                 .map(|t| (t.path.clone(), if v["normalize"].as_bool().unwrap_or(false) { t.gain } else { 0.0 }));
             engine.send(AudioCmd::Preload(next));
@@ -724,7 +773,7 @@ fn handle(
                 artist: s("artist"),
                 album: s("album"),
                 duration: f("duration"),
-                local_path: library.lock().unwrap().find(&s("localId")).map(|t| t.path.clone()),
+                local_path: lock_lib(&library).find(&s("localId")).map(|t| t.path.clone()),
                 key: s("key"),
             };
             let p = proxy.clone();

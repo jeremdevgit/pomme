@@ -44,6 +44,7 @@ jobs:
           node tests/lrc-js.cjs
           node tests/update-js.cjs
           node tests/queue-js.cjs
+          node tests/shortcuts-js.cjs
 
       - name: Tests Rust (diffusion et sécurité des trames)
         run: cargo test --locked

@@ -57,8 +57,8 @@ pub enum AudioEvent {
     Position(f64),
     Playing(bool),
     Ended,
-    /// le morceau préchargé a pris la suite sans coupure (fondu enchaîné)
-    Advanced,
+    /// le morceau préchargé (chemin du fichier réellement chargé) a pris la suite sans coupure (fondu enchaîné)
+    Advanced(String),
     Error(String),
 }
 
@@ -720,11 +720,12 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
                         let ahead = (buffered / 2) as u64;
                         let new_pos = f.next.out_frames.saturating_sub(ahead) as f64 / rate as f64;
                         base = new_pos - shared.played.load(Ordering::Relaxed) as f64 / rate as f64;
+                        let loaded = f.path.clone();
                         current = Some(f.path);
                         track = Some(f.next);
                         ended_sent = false;
                         last_report = f64::MIN;
-                        events(AudioEvent::Advanced);
+                        events(AudioEvent::Advanced(loaded));
                         events(f.info);
                     }
                 }

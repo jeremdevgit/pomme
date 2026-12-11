@@ -420,10 +420,14 @@ const player = {
     this.preloaded = key;
     native('audio.preload', { id, normalize: !!store.get('normalize', false) });
   },
-  /** Le moteur a déjà enchaîné sur le morceau préchargé. */
-  advanced() {
-    const n = fileNextIndex(this, this.repeat);
-    if (n < 0) return;
+  /** Le moteur a déjà enchaîné : l'interface se cale sur le fichier réellement chargé (son chemin),
+   *  pas sur une supposition, même si la file a changé entre-temps. */
+  advanced(path) {
+    let id = '';
+    for (const t of local.byId.values()) if (t.path === path) { id = t.id; break; }
+    let n = id ? fileLocate(this, id) : -1;
+    if (n < 0 && id) n = filePlayNext(this, id);
+    if (n < 0) { n = fileNextIndex(this, this.repeat); if (n < 0) return; }
     this.index = n; this.pos = 0; this.posAt = performance.now();
     this.dur = local.byId.get(this.queue[this.order[n]])?.duration || 0;
     this.preloaded = null;
@@ -470,7 +474,7 @@ const player = {
   seek(t) {
     t = Math.max(0, t);
     if (this.src === 'apple') { const seq = this.seq; this.appleCommand(() => seq === this.seq && this.src === 'apple' ? apple.music.seekToTime(t) : undefined).catch(() => {}); }
-    else if (this.src === 'local') { native('audio.seek', { position: t }); this.pos = t; this.posAt = performance.now(); }
+    else if (this.src === 'local') { native('audio.seek', { position: t }); this.pos = t; this.posAt = performance.now(); this.preloaded = null; this.syncPreload(); }
     ui.progress(t, true);
     lyrics.syncNow();
   },
@@ -527,7 +531,7 @@ const player = {
     this.lastTrack = id;
     ui.nowPlaying();
     lyrics.load();
-    history.note();
+    listenHistory.note();
     queueChanged();
     router.markPlaying();
     this.media(true);
@@ -659,7 +663,7 @@ const session = {
 };
 
 // ── récemment écoutés : gardés sur cet ordinateur uniquement, désactivables ──
-const history = {
+const listenHistory = {
   timer: 0,
   /** Une écoute compte après 10 s sur le même morceau, en lecture. */
   note() {
@@ -1348,7 +1352,11 @@ const shortcuts = {
     $('#keys-list').replaceChildren(...this.list.map(([k, label]) => {
       const row = document.createElement('div'); row.className = 'key-row';
       const keys = document.createElement('span');
-      for (const part of k.split(/\s{2}\/\s{2}/)) { const kb = document.createElement('kbd'); kb.textContent = part; keys.append(kb, ' '); }
+      // une touche par pastille ; les noms de touches (Espace, Échap, Ctrl) sont traduits
+      k.split(/\s{2}\/\s{2}/).forEach((combo, n) => {
+        if (n) keys.append(' / ');
+        combo.split(' + ').forEach((tok, m) => { if (m) keys.append(' + '); const kb = document.createElement('kbd'); kb.textContent = trad(tok); keys.append(kb); });
+      });
       const l = document.createElement('span'); l.textContent = trad(label);
       row.append(keys, l); return row;
     }));
@@ -1668,7 +1676,7 @@ const views = {
         playLocalSongs(same, same.indexOf(it));
       } else { const same = all.filter(x => !x.local); playAppleSongs(same, same.indexOf(it)); }
     });
-    $('#hclear').onclick = () => history.clear();
+    $('#hclear').onclick = () => listenHistory.clear();
   },
   'local-songs'(v) {
     if (!local.tracks.length) return localEmpty(v);
@@ -2098,7 +2106,7 @@ window.pomme = {
         player.dur = m.duration; ui.duration = m.duration; for (const e of $$('.t-dur')) e.textContent = fmtTime(m.duration);
         break;
       case 'local.advanced':
-        if (player.src === 'local') player.advanced();
+        if (player.src === 'local') player.advanced(m.path);
         break;
       case 'local.position':
         player.pos = m.position; player.posAt = performance.now();

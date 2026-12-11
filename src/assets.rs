@@ -269,7 +269,7 @@ pub fn serve(webview: &wry::WebView, lib: Arc<Mutex<Library>>) {
             }
             if let Some(id) = path.strip_prefix("art/") {
                 let full = uri.contains("?s=full");
-                let file = lib.lock().unwrap().find(id).cloned();
+                let file = crate::lock_lib(&lib).find(id).cloned();
                 let deferral = args.GetDeferral()?;
                 let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 PENDING.with(|p| p.borrow_mut().insert(n, (args.clone(), deferral)));

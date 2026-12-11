@@ -273,5 +273,8 @@ window.TEXTES = Object.assign(window.TEXTES || {}, { pt: {
   "Les morceaux d'Apple Music ne peuvent pas être fondus : leur lecteur n'en donne pas l'accès. Désactivé par défaut ; la lecture sans coupure des albums reste intacte.": "As músicas do Apple Music não permitem transição: o player não dá acesso. Desativado por padrão; a reprodução sem pausas dos álbuns continua intacta.",
   "Garder l'historique « Récemment écoutés » (sur cet ordinateur uniquement)": "Manter o histórico «Ouvidos recentemente» (apenas neste computador)",
   "injoignable : morceaux conservés": "inacessível: músicas mantidas",
+  "Espace": "Espaço",
+  "Échap": "Esc",
+  "Ctrl": "Ctrl",
 
 } });

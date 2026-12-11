@@ -12,6 +12,14 @@ function fileNextIndex(q, repeat) {
   return repeat === 2 ? 0 : -1;
 }
 
+/** Position (dans order) du morceau `id` : d'abord après le morceau en cours, puis avant (répétition
+ *  de toute la file) ; -1 s'il n'est pas dans la file. */
+function fileLocate(q, id) {
+  for (let p = q.index + 1; p < q.order.length; p++) if (q.queue[q.order[p]] === id) return p;
+  for (let p = 0; p <= q.index && p < q.order.length; p++) if (q.queue[q.order[p]] === id) return p;
+  return -1;
+}
+
 /** Déplace l'entrée `from` vers la position finale `to` ; le morceau en cours reste le même. */
 function fileMove(q, from, to) {
   const n = q.order.length;

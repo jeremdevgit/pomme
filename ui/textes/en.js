@@ -266,5 +266,8 @@ window.TEXTES = Object.assign(window.TEXTES || {}, { en: {
   "Les morceaux d'Apple Music ne peuvent pas être fondus : leur lecteur n'en donne pas l'accès. Désactivé par défaut ; la lecture sans coupure des albums reste intacte.": "Apple Music songs can't be crossfaded: its player gives no access. Off by default; gapless album playback is untouched.",
   "Garder l'historique « Récemment écoutés » (sur cet ordinateur uniquement)": "Keep the \"Recently played\" history (on this computer only)",
   "injoignable : morceaux conservés": "unreachable: songs kept",
+  "Espace": "Space",
+  "Échap": "Esc",
+  "Ctrl": "Ctrl",
 
 } });

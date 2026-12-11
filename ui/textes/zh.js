@@ -280,5 +280,8 @@ window.TEXTES = Object.assign(window.TEXTES || {}, { zh: {
   "Les morceaux d'Apple Music ne peuvent pas être fondus : leur lecteur n'en donne pas l'accès. Désactivé par défaut ; la lecture sans coupure des albums reste intacte.": "Apple Music 的歌曲无法淡入淡出：其播放器不开放此功能。默认关闭；专辑的无间隙播放不受影响。",
   "Garder l'historique « Récemment écoutés » (sur cet ordinateur uniquement)": "保留“最近播放”历史记录（仅保存在本机）",
   "injoignable : morceaux conservés": "无法访问：已保留歌曲",
+  "Espace": "空格",
+  "Échap": "Esc",
+  "Ctrl": "Ctrl",
 
 } });

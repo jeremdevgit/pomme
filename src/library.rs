@@ -134,7 +134,17 @@ fn mtime_of(m: &std::fs::Metadata) -> u64 {
 /// verrou). Seuls les chemins situés dans les dossiers de la bibliothèque comptent.
 pub fn read_changes(paths: &[PathBuf], folders: &[String]) -> Vec<Change> {
     let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
+    let mut out: Vec<Change> = Vec::new();
+    // un même fichier peut arriver deux fois (dossier parent signalé puis fichier neuf) :
+    // une seule modification par chemin, la dernière lecture l'emporte
+    let mut upserts: HashMap<String, usize> = HashMap::new();
+    let mut push = |out: &mut Vec<Change>, t: LocalTrack| match upserts.get(&t.path) {
+        Some(&i) => out[i] = Change::Upsert(Box::new(t)),
+        None => {
+            upserts.insert(t.path.clone(), out.len());
+            out.push(Change::Upsert(Box::new(t)));
+        }
+    };
     for p in paths {
         if !seen.insert(p.clone()) || !folders.iter().any(|f| under(&p.to_string_lossy(), f)) {
             continue;
@@ -146,15 +156,13 @@ pub fn read_changes(paths: &[PathBuf], folders: &[String]) -> Vec<Change> {
                 walk(p, &mut files, 0);
                 for f in files {
                     if let Some(t) = read_guarded(&f) {
-                        out.push(Change::Upsert(Box::new(t)));
+                        push(&mut out, t);
                     }
                 }
             }
             Ok(_) if is_audio(p) => {
-                if let Some(f) = meta_of(p) {
-                    if let Some(t) = read_guarded(&f) {
-                        out.push(Change::Upsert(Box::new(t)));
-                    }
+                if let Some(t) = meta_of(p).and_then(|f| read_guarded(&f)) {
+                    push(&mut out, t);
                 }
             }
             Ok(_) => {}
@@ -246,8 +254,8 @@ impl Library {
     /// la bibliothèque). Renvoie vrai si la liste a changé.
     pub fn apply_changes(&mut self, changes: Vec<Change>) -> bool {
         let mut changed = false;
-        let mut index: HashMap<String, usize> = self.tracks.iter().enumerate().map(|(i, t)| (t.path.clone(), i)).collect();
-        let mut added = Vec::new();
+        let index_of = |tracks: &[LocalTrack]| -> HashMap<String, usize> { tracks.iter().enumerate().map(|(i, t)| (t.path.clone(), i)).collect() };
+        let mut index = index_of(&self.tracks);
         for c in changes {
             match c {
                 Change::Upsert(t) => {
@@ -256,24 +264,24 @@ impl Library {
                     match index.get(&t.path) {
                         Some(&i) => self.tracks[i] = t,
                         None => {
-                            index.insert(t.path.clone(), usize::MAX);
-                            added.push(t);
+                            // le nouveau titre entre dans l'index : un second signalement du même chemin le remplace
+                            index.insert(t.path.clone(), self.tracks.len());
+                            self.tracks.push(t);
                         }
                     }
                     changed = true;
                 }
                 Change::Remove(p) => {
-                    let n = self.tracks.len() + added.len();
+                    let n = self.tracks.len();
                     self.tracks.retain(|t| !Path::new(&t.path).starts_with(&p));
-                    added.retain(|t| !Path::new(&t.path).starts_with(&p));
-                    index.clear();
-                    index.extend(self.tracks.iter().enumerate().map(|(i, t)| (t.path.clone(), i)));
-                    changed |= n != self.tracks.len() + added.len();
+                    if self.tracks.len() != n {
+                        changed = true;
+                        index = index_of(&self.tracks);
+                    }
                 }
             }
         }
         if changed {
-            self.tracks.extend(added);
             self.tracks.sort_by_cached_key(sort_key);
         }
         changed
@@ -422,13 +430,20 @@ pub const THUMB: u32 = 256;
 /// Taille maximale du cache disque des miniatures.
 pub const COVER_CACHE_MAX: u64 = 150 * 1024 * 1024;
 
+/// Dans le profil local (pas itinérant) : « Désinstaller et tout effacer » supprime tout ce dossier.
 pub fn covers_dir() -> PathBuf {
-    data_dir().join("covers")
+    crate::data_dir().join("covers")
 }
 
-/// Les morceaux d'un même album partagent une miniature (un fichier par album, pas par morceau).
+/// Clé de la miniature : l'image source (taille et date) en fait partie, une pochette remplacée
+/// ne laisse donc jamais l'ancienne miniature. Une image posée dans le dossier est partagée par
+/// tout l'album ; une pochette intégrée est propre à chaque fichier.
 fn album_key(t: &LocalTrack) -> String {
-    id_of(&format!("{}\u{1}{}", t.album_artist, t.album))
+    let source = match folder_cover(Path::new(&t.path)).and_then(|c| std::fs::metadata(&c).ok().map(|m| (c, m))) {
+        Some((c, m)) => format!("dossier\u{1}{}\u{1}{}\u{1}{}", c.display(), m.len(), mtime_of(&m)),
+        None => format!("fichier\u{1}{}\u{1}{}\u{1}{}", t.path, t.size, t.mtime),
+    };
+    id_of(&format!("{}\u{1}{}\u{1}{}", t.album_artist, t.album, source))
 }
 
 /// Réduit une image (JPEG ou PNG) à `THUMB` pixels, en JPEG. Dimensions et mémoire bornées :
@@ -822,6 +837,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[test]
+    fn meme_chemin_deux_fois_dans_un_lot_ne_plante_pas_et_ne_duplique_pas() {
+        let d = temp("doublon");
+        fake_mp3(&d.join("a.mp3"), None);
+        let mut lib = lib_of(&d);
+        lib.scan(&|_| {});
+        let folders = lib.folders.clone();
+        // dossier parent signalé avec son fichier neuf : cas courant à la copie d'un dossier sous Windows
+        std::fs::create_dir_all(d.join("sous")).unwrap();
+        fake_mp3(&d.join("sous").join("c.mp3"), None);
+        let ch = read_changes(&[d.join("sous"), d.join("sous").join("c.mp3"), d.join("sous").join("c.mp3")], &folders);
+        assert_eq!(ch.len(), 1, "une seule modification par chemin");
+        assert!(lib.apply_changes(ch));
+        assert_eq!(lib.tracks.len(), 2);
+        // même chemin deux fois dans la liste de modifications elle-même : dernier exemplaire retenu
+        let t = lib.tracks.iter().find(|t| t.path.ends_with("c.mp3")).unwrap().clone();
+        let mut t2 = t.clone();
+        t2.title = "second".into();
+        let twice = vec![Change::Upsert(Box::new(LocalTrack { path: "/nouveau/z.mp3".into(), ..t.clone() })), Change::Upsert(Box::new(LocalTrack { path: "/nouveau/z.mp3".into(), ..t2 }))];
+        assert!(lib.apply_changes(twice));
+        assert_eq!(lib.tracks.iter().filter(|t| t.path == "/nouveau/z.mp3").count(), 1);
+        assert_eq!(lib.tracks.iter().find(|t| t.path == "/nouveau/z.mp3").unwrap().title, "second");
+        // ajout puis suppression de ce même dossier dans un lot : l'index reste cohérent
+        let mix = vec![Change::Upsert(Box::new(LocalTrack { path: "/tmp-x/a.mp3".into(), ..t.clone() })), Change::Remove("/tmp-x".into()), Change::Upsert(Box::new(LocalTrack { path: "/tmp-x/b.mp3".into(), ..t }))];
+        lib.apply_changes(mix);
+        assert_eq!(lib.tracks.iter().filter(|t| t.path.starts_with("/tmp-x")).count(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     fn png(w: u32, h: u32) -> Vec<u8> {
         let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x % 255) as u8, (y % 255) as u8, 90]));
         let mut out = Vec::new();
@@ -844,9 +888,15 @@ mod tests {
         let im = image::load_from_memory(&jpg).unwrap();
         assert!(im.width() <= THUMB && im.height() <= THUMB && im.width() > 0, "{}x{}", im.width(), im.height());
         assert!(jpg.len() < std::fs::metadata(d.join("cover.png")).unwrap().len() as usize);
-        // deuxième appel : servi depuis le disque, même sans la pochette d'origine
-        std::fs::remove_file(d.join("cover.png")).unwrap();
+        // deuxième appel : servi depuis le disque (aucune nouvelle miniature)
         assert_eq!(thumbnail_in(&cache, &t).unwrap().0, jpg);
+        let count = || std::fs::read_dir(&cache).unwrap().count();
+        assert_eq!(count(), 1);
+        // pochette remplacée dans le dossier : nouvelle clé, l'ancienne miniature n'est pas resservie
+        std::fs::write(d.join("cover.png"), png(400, 400)).unwrap();
+        let (new, _) = thumbnail_in(&cache, &t).unwrap();
+        assert_ne!(new, jpg);
+        assert_eq!(count(), 2);
         // élagage : sous la limite rien ne bouge, au-dessus les plus anciennes partent
         assert_eq!(prune_cache(&cache, 1 << 30), 0);
         for i in 0..10 {

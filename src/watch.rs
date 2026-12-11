@@ -25,23 +25,27 @@ pub fn relevant(kind: &EventKind) -> bool {
 }
 
 /// Regroupe les chemins reçus : s'arrête après `quiet` sans nouvelle entrée, ou à `max` chemins.
+/// Le booléen vaut vrai si le lot a été coupé : des modifications ont pu être perdues, une analyse
+/// incrémentale complète doit suivre.
 pub fn collect(
     first: PathBuf,
     rx: &std::sync::mpsc::Receiver<PathBuf>,
     quiet: Duration,
     max: usize,
-) -> Vec<PathBuf> {
+) -> (Vec<PathBuf>, bool) {
     let mut set = HashSet::new();
     set.insert(first);
+    let mut truncated = false;
     while let Ok(p) = rx.recv_timeout(quiet) {
         set.insert(p);
         if set.len() >= max {
+            truncated = true;
             break;
         }
     }
     let mut v: Vec<PathBuf> = set.into_iter().collect();
     v.sort();
-    v
+    (v, truncated)
 }
 
 /// (Re)lance la surveillance des dossiers donnés ; les anciens sont abandonnés.
@@ -77,8 +81,13 @@ pub fn set(folders: &[String]) {
         .name("pomme-watch".into())
         .spawn(move || {
             while let Ok(first) = rx.recv() {
-                let batch = collect(first, &rx, QUIET, MAX_BATCH);
-                crate::post(crate::UserEvent::LibraryChanged(batch));
+                let (batch, truncated) = collect(first, &rx, QUIET, MAX_BATCH);
+                if truncated {
+                    // très gros lot (copie de toute une collection) : analyse incrémentale complète
+                    crate::post(crate::UserEvent::LibraryRescan);
+                } else {
+                    crate::post(crate::UserEvent::LibraryChanged(batch));
+                }
             }
         })
         .ok();
@@ -105,23 +114,25 @@ mod tests {
             tx.send(PathBuf::from(format!("/m/{}.mp3", i % 100)))
                 .unwrap();
         }
-        let v = collect(
+        let (v, cut) = collect(
             PathBuf::from("/m/first.mp3"),
             &rx,
             Duration::from_millis(20),
             20_000,
         );
         assert_eq!(v.len(), 101);
+        assert!(!cut);
         // plafond : le lot est coupé net
         for i in 0..50 {
             tx.send(PathBuf::from(format!("/n/{i}.mp3"))).unwrap();
         }
-        let v = collect(
+        let (v, cut) = collect(
             PathBuf::from("/n/first.mp3"),
             &rx,
             Duration::from_millis(20),
             10,
         );
         assert_eq!(v.len(), 10);
+        assert!(cut, "lot coupé : une analyse complète doit suivre");
     }
 }

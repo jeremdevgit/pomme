@@ -280,5 +280,8 @@ window.TEXTES = Object.assign(window.TEXTES || {}, { ja: {
   "Les morceaux d'Apple Music ne peuvent pas être fondus : leur lecteur n'en donne pas l'accès. Désactivé par défaut ; la lecture sans coupure des albums reste intacte.": "Apple Music の曲はクロスフェードできません（プレーヤーが対応していないため）。初期設定はオフで、アルバムのギャップレス再生はそのままです。",
   "Garder l'historique « Récemment écoutés » (sur cet ordinateur uniquement)": "「最近再生」の履歴を保存する（このコンピューター内のみ）",
   "injoignable : morceaux conservés": "アクセスできません：曲は保持されます",
+  "Espace": "スペース",
+  "Échap": "Esc",
+  "Ctrl": "Ctrl",
 
 } });
