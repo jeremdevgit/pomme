@@ -246,5 +246,8 @@ window.TEXTES = Object.assign(window.TEXTES || {}, { de: {
   "Mise à jour refusée : signature absente ou invalide.": "Update abgelehnt: Signatur fehlt oder ist ungültig.",
   "Mise à jour impossible.": "Update fehlgeschlagen.",
   "Les mises à jour sont téléchargées depuis GitHub et vérifiées par signature avant installation.": "Updates werden von GitHub geladen und vor der Installation per Signatur geprüft.",
+  "La mise à jour n'a pas pu être installée.": "Das Update konnte nicht installiert werden.",
+  "Voir la version": "Version ansehen",
+  "Une vérification ou un téléchargement est déjà en cours. Réessayez dans un instant.": "Eine Prüfung oder ein Download läuft bereits. Versuchen Sie es gleich noch einmal.",
 
 } });

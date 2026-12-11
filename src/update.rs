@@ -117,7 +117,12 @@ pub fn pick_release(json: &Value, current: &Version) -> Result<Option<Release>, 
 
 /// Vérifie `data` avec la signature `sig_b64` (base64 d'un fichier minisign, comme produit par
 /// `tauri signer sign`) et la clé publique `key_b64` (base64 d'un fichier `.pub`).
-pub fn verify_with(key_b64: &str, data: &[u8], sig_b64: &str) -> Result<(), UpdateError> {
+pub fn verify_with(
+    key_b64: &str,
+    data: &[u8],
+    sig_b64: &str,
+    version: &Version,
+) -> Result<(), UpdateError> {
     let b64 = base64::engine::general_purpose::STANDARD;
     let text = |s: &str| {
         b64.decode(s.trim())
@@ -131,11 +136,45 @@ pub fn verify_with(key_b64: &str, data: &[u8], sig_b64: &str) -> Result<(), Upda
         .and_then(|t| minisign_verify::Signature::decode(&t).ok())
         .ok_or(UpdateError::Signature)?;
     key.verify(data, &sig, true)
-        .map_err(|_| UpdateError::Signature)
+        .map_err(|_| UpdateError::Signature)?;
+    // le commentaire signé lie le fichier à la version annoncée (`tauri signer sign --app-version`) :
+    // un ancien installateur, même correctement signé, ne peut pas être présenté comme une nouvelle version
+    let wanted = format!("version:{version}");
+    if sig.trusted_comment().split('\t').any(|f| f == wanted) {
+        Ok(())
+    } else {
+        Err(UpdateError::Signature)
+    }
 }
 
-pub fn verify(data: &[u8], sig_b64: &str) -> Result<(), UpdateError> {
-    verify_with(PUBLIC_KEY, data, sig_b64)
+pub fn verify(data: &[u8], sig_b64: &str, version: &Version) -> Result<(), UpdateError> {
+    verify_with(PUBLIC_KEY, data, sig_b64, version)
+}
+
+// ── échec d'une mise à jour : indicateur lu au lancement suivant ─────────
+
+fn failure_flag(dir: &std::path::Path) -> std::path::PathBuf {
+    dir.join("update-failed")
+}
+
+/// Écrit par l'installateur silencieux quand il n'a pas pu remplacer Pomme.
+pub fn write_failure(dir: &std::path::Path) {
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(failure_flag(dir), b"1");
+}
+
+/// Vrai (une seule fois) si la dernière mise à jour a échoué.
+pub fn take_failure(dir: &std::path::Path) -> bool {
+    std::fs::remove_file(failure_flag(dir)).is_ok()
+}
+
+/// Au lancement : prévient l'interface d'une mise à jour qui n'a pas pu être installée.
+pub fn report_failure() {
+    if take_failure(&crate::data_dir()) {
+        ui(
+            serde_json::json!({ "type": "update", "state": "failed", "url": format!("https://github.com/{REPO}/releases/latest") }),
+        );
+    }
 }
 
 // ── réseau, téléchargement, installation (Windows) ──────────────────────
@@ -246,6 +285,8 @@ pub fn install() {
         return;
     };
     if BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        // une vérification ou un téléchargement est en cours : l'interface le dit au lieu de ne rien faire
+        ui(serde_json::json!({ "type": "update", "state": "busy" }));
         return;
     }
     std::thread::spawn(move || {
@@ -280,7 +321,7 @@ fn run_install(rel: &Release) -> Result<(), UpdateError> {
         })?;
     }
     let data = std::fs::read(&exe).map_err(|_| UpdateError::Invalid("fichier"))?;
-    if data.len() as u64 != rel.size || verify(&data, &sig).is_err() {
+    if data.len() as u64 != rel.size || verify(&data, &sig, &rel.version).is_err() {
         let _ = std::fs::remove_dir_all(&dir);
         return Err(UpdateError::Signature);
     }
@@ -405,7 +446,7 @@ mod tests {
         assert!(!r.notes.contains('\u{0}'));
     }
 
-    fn signed(data: &[u8]) -> (String, String) {
+    fn signed_as(data: &[u8], comment: &str) -> (String, String) {
         let b64 = base64::engine::general_purpose::STANDARD;
         let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
         let pk = b64.encode(kp.pk.to_box().unwrap().to_string());
@@ -413,38 +454,93 @@ mod tests {
             Some(&kp.pk),
             &kp.sk,
             Cursor::new(data),
-            Some("trusted"),
+            Some(comment),
             Some("untrusted"),
         )
         .unwrap();
         (pk, b64.encode(sig.to_string()))
     }
 
+    /// Signature comme `tauri signer sign --app-version 0.6.0` la produit.
+    fn signed(data: &[u8]) -> (String, String) {
+        signed_as(data, "timestamp:1\tfile:Pomme-Setup.exe\tversion:0.6.0")
+    }
+
     #[test]
     fn accepte_une_signature_valide_et_refuse_le_reste() {
         let data = b"installateur de test";
+        let ver = v("0.6.0");
         let (pk, sig) = signed(data);
-        assert_eq!(verify_with(&pk, data, &sig), Ok(()));
+        assert_eq!(verify_with(&pk, data, &sig, &ver), Ok(()));
         // contenu modifié
         assert_eq!(
-            verify_with(&pk, b"installateur altere", &sig),
+            verify_with(&pk, b"installateur altere", &sig, &ver),
             Err(UpdateError::Signature)
         );
         // signature absente, vide ou illisible
-        assert_eq!(verify_with(&pk, data, ""), Err(UpdateError::Signature));
         assert_eq!(
-            verify_with(&pk, data, "pas du base64 !"),
+            verify_with(&pk, data, "", &ver),
             Err(UpdateError::Signature)
         );
         assert_eq!(
-            verify_with(&pk, data, "aGVsbG8="),
+            verify_with(&pk, data, "pas du base64 !", &ver),
+            Err(UpdateError::Signature)
+        );
+        assert_eq!(
+            verify_with(&pk, data, "aGVsbG8=", &ver),
             Err(UpdateError::Signature)
         );
         // signature d'une autre clé
         let (_, other) = signed(data);
-        assert_eq!(verify_with(&pk, data, &other), Err(UpdateError::Signature));
+        assert_eq!(
+            verify_with(&pk, data, &other, &ver),
+            Err(UpdateError::Signature)
+        );
         // clé publique illisible
-        assert_eq!(verify_with("xxx", data, &sig), Err(UpdateError::Signature));
+        assert_eq!(
+            verify_with("xxx", data, &sig, &ver),
+            Err(UpdateError::Signature)
+        );
+    }
+
+    #[test]
+    fn refuse_une_signature_valide_liee_a_une_autre_version() {
+        let data = b"installateur de test";
+        // valide, mais signée pour la 0.5.9 : rejouer un ancien installateur sous un nouveau numéro est refusé
+        let (pk, old) = signed_as(data, "timestamp:1\tfile:Pomme-Setup.exe\tversion:0.5.9");
+        assert_eq!(
+            verify_with(&pk, data, &old, &v("0.6.0")),
+            Err(UpdateError::Signature)
+        );
+        // aucune version dans le commentaire signé
+        let (pk, none) = signed_as(data, "timestamp:1\tfile:Pomme-Setup.exe");
+        assert_eq!(
+            verify_with(&pk, data, &none, &v("0.6.0")),
+            Err(UpdateError::Signature)
+        );
+        // correspondance exacte : 0.6.0 ne valide ni 0.6.1 ni 10.6.0
+        let (pk, ok) = signed_as(data, "version:0.6.0");
+        assert_eq!(verify_with(&pk, data, &ok, &v("0.6.0")), Ok(()));
+        assert_eq!(
+            verify_with(&pk, data, &ok, &v("0.6.1")),
+            Err(UpdateError::Signature)
+        );
+        let (pk, long) = signed_as(data, "version:10.6.0");
+        assert_eq!(
+            verify_with(&pk, data, &long, &v("0.6.0")),
+            Err(UpdateError::Signature)
+        );
+    }
+
+    #[test]
+    fn indicateur_d_echec_lu_une_seule_fois() {
+        let d = std::env::temp_dir().join(format!("pomme-flag-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(!take_failure(&d), "rien d'écrit : pas d'échec");
+        write_failure(&d);
+        assert!(take_failure(&d));
+        assert!(!take_failure(&d), "affiché une seule fois");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -454,6 +550,6 @@ mod tests {
         assert!(minisign_verify::PublicKey::decode(&t).is_ok());
         // une signature qui n'est pas celle de cette clé est refusée
         let (_, sig) = signed(b"x");
-        assert_eq!(verify(b"x", &sig), Err(UpdateError::Signature));
+        assert_eq!(verify(b"x", &sig, &v("0.6.0")), Err(UpdateError::Signature));
     }
 }

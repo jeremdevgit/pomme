@@ -33,6 +33,7 @@ Apple Music e os seus próprios ficheiros de áudio na mesma janela, numa app de
 - **Equalizador** de 10 bandas com predefinições, normalização do volume, escolha da saída de áudio, qualidade de reprodução.
 - **Minileitor**, temporizador, teclas multimédia e controlos do Windows, área de notificação, arranque automático.
 - **Estado no Discord** e **transmissão em rede** para um recetor compatível na mesma rede (Windows 11), se quiser.
+- **Biblioteca rápida**: análise incremental (só os arquivos alterados são relidos), vigilância de pastas, miniaturas de capas em cache, 50 000 músicas sem lentidão; **fila editável** (arrastar e soltar, remover, «tocar a seguir»), **transição** ajustável (0–12 s), **ouvidos recentemente**, pesquisa conjunta no Apple Music e nos arquivos locais, atalhos de teclado (tecla `?`).
 
 <p><img src="captures/en/album.jpg" alt="Um álbum" width="49%"> <img src="captures/en/reglages.jpg" alt="Definições" width="49%"></p>
 
@@ -47,7 +48,7 @@ Requisitos: Windows 10 ou 11 com WebView2 (incluído no Windows 11). Sem certifi
 ## Privacidade
 
 - **Sem telemetria, sem conta Pomme.** A sua sessão do Apple Music fica no perfil do Pomme no seu PC.
-- Serviços contactados: Apple Music; LRCLIB para letras locais (apenas título e artista, pode desativar); GitHub para as atualizações automáticas (api.github.com, github.com, objects.githubusercontent.com; assinatura verificada antes de instalar, pode desativar); Discord localmente se o estado estiver ativo. A transmissão em rede só começa depois de escolher um dispositivo.
+- Serviços contactados: Apple Music; LRCLIB para letras locais (apenas título e artista, pode desativar); GitHub para as atualizações automáticas (api.github.com, github.com, objects.githubusercontent.com, release-assets.githubusercontent.com; assinatura verificada antes de instalar, pode desativar); Discord localmente se o estado estiver ativo. A transmissão em rede só começa depois de escolher um dispositivo.
 - O Pomme não inclui nenhuma chave da Apple: tal como o leitor web da Apple, usa o token público publicado por music.apple.com.
 
 ## Compilar

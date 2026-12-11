@@ -257,7 +257,7 @@ const updater = {
       this.version = String(m.version).slice(0, 40);
       $('#ub-title').textContent = trad('Version {version} disponible', { version: this.version });
       $('#ub-notes').textContent = String(m.notes || '').slice(0, 1500);
-      $('#ub-install').disabled = false; $('#ub-install').hidden = false; $('#ub-later').hidden = false;
+      $('#ub-install').disabled = false; $('#ub-install').hidden = false; $('#ub-later').hidden = false; $('#ub-release').hidden = true;
       $('#ub-prog').hidden = true;
       this.bar(true);
     } else if (m.state === 'progress') {
@@ -271,6 +271,16 @@ const updater = {
     } else if (m.state === 'uptodate') {
       if (this.manual) toast('Pomme est à jour.');
       this.manual = false;
+    } else if (m.state === 'busy') {
+      toast('Une vérification ou un téléchargement est déjà en cours. Réessayez dans un instant.');
+    } else if (m.state === 'failed') {
+      // la dernière mise à jour n'a pas pu être installée : l'ancienne version a été relancée
+      this.version = '';
+      $('#ub-title').textContent = trad("La mise à jour n'a pas pu être installée.");
+      $('#ub-notes').textContent = '';
+      $('#ub-prog').hidden = true; $('#ub-install').hidden = true; $('#ub-later').hidden = false; $('#ub-release').hidden = false;
+      $('#ub-release').onclick = () => native('openExternal', { url: 'https://github.com/jeremdevgit/pomme/releases/latest' });
+      this.bar(true);
     } else if (m.state === 'error') {
       // silencieux, sauf après un clic sur « Rechercher maintenant » ou pendant une installation
       if (this.manual || !bar.hidden) toast(this.error[m.reason] || this.error.invalid);

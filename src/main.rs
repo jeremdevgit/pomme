@@ -366,6 +366,8 @@ fn main() {
                     presence.update(&v);
                 }
                 if v["cmd"] == "ready" {
+                    // une mise à jour qui n'a pas pu être installée est signalée une seule fois
+                    update::report_failure();
                     auto_zoom(&window, &webview);
                     let c = &cfg;
                     let _ = webview.evaluate_script(&format!(

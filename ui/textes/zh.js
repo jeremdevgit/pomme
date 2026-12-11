@@ -255,5 +255,8 @@ window.TEXTES = Object.assign(window.TEXTES || {}, { zh: {
   "Mise à jour refusée : signature absente ou invalide.": "更新已拒绝：签名缺失或无效。",
   "Mise à jour impossible.": "更新失败。",
   "Les mises à jour sont téléchargées depuis GitHub et vérifiées par signature avant installation.": "更新从 GitHub 下载，安装前会验证签名。",
+  "La mise à jour n'a pas pu être installée.": "无法安装更新。",
+  "Voir la version": "查看发布版本",
+  "Une vérification ou un téléchargement est déjà en cours. Réessayez dans un instant.": "已有检查或下载正在进行，请稍后再试。",
 
 } });

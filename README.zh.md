@@ -33,6 +33,7 @@ Apple Music 和你自己的音频文件在同一个窗口里，应用只有约�
 - 10 段**均衡器**与预设、音量标准化、音频输出选择、播放质量设置。
 - **迷你播放器**、睡眠定时、媒体键与 Windows 媒体控制、通知区域、开机启动。
 - 可选的 **Discord 状态**，以及向同一网络中兼容接收器的**网络串流**（Windows 11）。
+- **快速资料库**：增量扫描（只重新读取有变化的文件）、文件夹监视、封面缩略图缓存，5 万首歌曲不卡顿；**可编辑的播放队列**（拖放、移除、“下一首播放”）、可调**淡入淡出**（0–12 秒）、**最近播放**、Apple Music 与本地文件合并搜索、键盘快捷键（按 `?`）。
 
 <p><img src="captures/en/album.jpg" alt="一张专辑" width="49%"> <img src="captures/en/reglages.jpg" alt="设置" width="49%"></p>
 
@@ -47,7 +48,7 @@ Apple Music 和你自己的音频文件在同一个窗口里，应用只有约�
 ## 隐私
 
 - **无遥测，无需 Pomme 账号。** 你的 Apple Music 会话保存在本机的 Pomme 配置中。
-- 会连接的服务：Apple Music；本地歌词使用 LRCLIB（只发送歌名和艺人，可关闭）；GitHub 用于自动更新（api.github.com、github.com、objects.githubusercontent.com；安装前验证签名，可关闭）；开启状态显示时在本机连接 Discord。只有在你选择设备后才会开始网络串流。
+- 会连接的服务：Apple Music；本地歌词使用 LRCLIB（只发送歌名和艺人，可关闭）；GitHub 用于自动更新（api.github.com、github.com、objects.githubusercontent.com、release-assets.githubusercontent.com；安装前验证签名，可关闭）；开启状态显示时在本机连接 Discord。只有在你选择设备后才会开始网络串流。
 - Pomme 不内置任何 Apple 密钥：与 Apple 的网页播放器一样，它使用 music.apple.com 公开发布的令牌。
 
 ## 从源码构建

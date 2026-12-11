@@ -36,4 +36,16 @@ u.check(); u.recv({ state: 'uptodate' });
 assert.equal(notices.at(-1), 'Pomme est à jour.');
 u.install();
 assert.equal(sent.at(-1)[0], 'update.install');
+// installation déjà en cours : message au lieu du silence
+notices.length = 0;
+u.recv({ state: 'busy' });
+assert.equal(notices.length, 1);
+// échec de la mise à jour précédente : bandeau avec lien vers la version, sans bouton Installer
+u.recv({ state: 'failed' });
+assert.equal(el('#update-bar').hidden, false);
+assert.equal(el('#ub-title').textContent, "La mise à jour n'a pas pu être installée.");
+assert.equal(el('#ub-install').hidden, true);
+assert.equal(el('#ub-release').hidden, false);
+el('#ub-release').onclick();
+assert.equal(JSON.stringify(sent.at(-1)), '["openExternal",{"url":"https://github.com/jeremdevgit/pomme/releases/latest"}]');
 console.log('Update banner regressions passed');

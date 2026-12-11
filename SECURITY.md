@@ -16,7 +16,7 @@ Only the latest release (*Releases* page) receives fixes.
 ## What the software guarantees
 
 - No telemetry, no Pomme account; per-user install, without administrator rights.
-- Automatic updates (can be turned off) only contact GitHub (api.github.com, github.com, objects.githubusercontent.com). An update is installed only if its installer carries a valid minisign signature made with the key embedded in the program, and if its version is strictly newer; otherwise it is refused.
+- Automatic updates (can be turned off) only contact GitHub (api.github.com, github.com, objects.githubusercontent.com, release-assets.githubusercontent.com). An update is installed only if its installer carries a valid minisign signature made with the key embedded in the program, and if its version is strictly newer; otherwise it is refused.
 - Only Pomme's own interface pages can send commands to the program; navigation is limited to those pages and to Apple's sign-in.
 
 ## Out of scope
@@ -44,7 +44,7 @@ Seule la dernière version publiée (page *Releases*) reçoit des correctifs.
 ## Ce que garantit le logiciel
 
 - Aucune télémétrie, aucun compte Pomme ; installation pour l'utilisateur, sans droits administrateur.
-- Les mises à jour automatiques (désactivables) ne contactent que GitHub (api.github.com, github.com, objects.githubusercontent.com). Une mise à jour n'est installée que si son installateur porte une signature minisign valide, faite avec la clé intégrée au programme, et si sa version est strictement plus récente ; sinon elle est refusée.
+- Les mises à jour automatiques (désactivables) ne contactent que GitHub (api.github.com, github.com, objects.githubusercontent.com, release-assets.githubusercontent.com). Une mise à jour n'est installée que si son installateur porte une signature minisign valide, faite avec la clé intégrée au programme, et si sa version est strictement plus récente ; sinon elle est refusée.
 - Seules les pages de l'interface de Pomme peuvent envoyer des commandes au programme ; la navigation est limitée à ces pages et à la connexion Apple.
 
 ## Hors périmètre
