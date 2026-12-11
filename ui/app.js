@@ -285,7 +285,13 @@ const updater = {
       // silencieux, sauf après un clic sur « Rechercher maintenant » ou pendant une installation
       if (this.manual || !bar.hidden) toast(this.error[m.reason] || this.error.invalid);
       this.manual = false;
-      if (!bar.hidden) { $('#ub-install').hidden = false; $('#ub-later').hidden = false; $('#ub-prog').hidden = true; $('#ub-title').textContent = trad('Version {version} disponible', { version: this.version }); }
+      if (!bar.hidden) {
+        $('#ub-install').disabled = false;
+        $('#ub-prog').hidden = true;
+        // le bandeau « Version X disponible » n'est restauré que si une version est connue
+        if (this.version) { $('#ub-install').hidden = false; $('#ub-later').hidden = false; $('#ub-title').textContent = trad('Version {version} disponible', { version: this.version }); }
+        else this.bar(false);
+      }
     }
   },
   check() { this.manual = true; native('update.check', { manual: true }); },
