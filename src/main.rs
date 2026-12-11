@@ -25,6 +25,7 @@ mod network_audio;
 mod setup;
 mod sys;
 mod update;
+mod watch;
 
 use audio::{AudioEvent, Cmd as AudioCmd, Engine};
 use library::Library;
@@ -54,6 +55,8 @@ pub enum UserEvent {
     Eval(String),
     /// pochette d'un fichier local lue par le fil des pochettes
     Art(u64, Option<(Vec<u8>, &'static str)>),
+    /// chemins modifiés dans les dossiers de musique (surveillance)
+    LibraryChanged(Vec<std::path::PathBuf>),
 }
 
 static PROXY: std::sync::OnceLock<Mutex<EventLoopProxy<UserEvent>>> = std::sync::OnceLock::new();
@@ -261,6 +264,7 @@ fn main() {
         .build(&window)
         .expect("moteur web");
     let library = Arc::new(Mutex::new(Library::load()));
+    watch::set(&library.lock().unwrap().folders.clone());
     assets::serve(&webview, library.clone());
     assets::guard_permissions(&webview);
     // l'interface n'est demandée qu'une fois le serveur intégré branché
@@ -384,6 +388,7 @@ fn main() {
             }
             Event::UserEvent(UserEvent::AuthClosed) => auth::close(),
             Event::UserEvent(UserEvent::Art(n, art)) => assets::art_ready(n, art),
+            Event::UserEvent(UserEvent::LibraryChanged(paths)) => library_changed(paths, &library, &proxy),
             Event::UserEvent(UserEvent::Eval(js)) => {
                 let js = js.trim_start_matches('\u{feff}');
                 if js.starts_with("//resize ") {
@@ -551,12 +556,45 @@ fn audio_event_json(e: AudioEvent) -> Value {
     }
 }
 
+/// Morceaux par message : la bibliothèque (jusqu'à 50 000 titres, ≈ 19 Mo de JSON) n'est jamais
+/// envoyée d'un bloc, ce qui bloquerait l'interface le temps de l'analyser.
+const LIBRARY_CHUNK: usize = 2500;
+
 fn send_library(lib: &Library, proxy: &EventLoopProxy<UserEvent>) {
-    let _ = proxy.send_event(UserEvent::ToUi(json!({
-        "type": "library",
-        "folders": lib.folders,
-        "tracks": lib.tracks,
-    })));
+    // numéro de série : deux envois simultanés (analyse et surveillance) ne se mélangent pas côté interface
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let n = lib.tracks.len();
+    let mut chunks = lib.tracks.chunks(LIBRARY_CHUNK);
+    for part in 0..n.div_ceil(LIBRARY_CHUNK).max(1) {
+        let tracks = chunks.next().unwrap_or(&[]);
+        let _ = proxy.send_event(UserEvent::ToUi(json!({
+            "type": "library",
+            "folders": lib.folders,
+            "offline": lib.offline,
+            "total": n,
+            "seq": seq,
+            "part": part,
+            "last": (part + 1) * LIBRARY_CHUNK >= n,
+            "tracks": tracks,
+        })));
+    }
+}
+
+/// Surveillance : les ajouts, modifications et suppressions sont appliqués sans nouvelle analyse.
+fn library_changed(paths: Vec<std::path::PathBuf>, library: &Arc<Mutex<Library>>, proxy: &EventLoopProxy<UserEvent>) {
+    let lib = library.clone();
+    let p = proxy.clone();
+    std::thread::spawn(move || {
+        let folders = lib.lock().unwrap().folders.clone();
+        // lecture des étiquettes hors du verrou : la lecture et les commandes restent réactives
+        let changes = library::read_changes(&paths, &folders);
+        let mut g = lib.lock().unwrap();
+        if g.apply_changes(changes) {
+            g.save();
+            send_library(&g, &p);
+        }
+    });
 }
 
 fn scan(library: &Arc<Mutex<Library>>, proxy: &EventLoopProxy<UserEvent>) {
@@ -569,6 +607,8 @@ fn scan(library: &Arc<Mutex<Library>>, proxy: &EventLoopProxy<UserEvent>) {
                 folders: g.folders.clone(),
                 tracks: g.tracks.clone(),
                 extra: g.extra.clone(),
+                bad: g.bad.clone(),
+                offline: Vec::new(),
             }
         };
         let progress = |n: usize| {
@@ -579,6 +619,7 @@ fn scan(library: &Arc<Mutex<Library>>, proxy: &EventLoopProxy<UserEvent>) {
         // dossiers ajoutés ou retirés pendant l'analyse : la liste actuelle fait foi
         l.folders = g.folders.clone();
         let folders = l.folders.clone();
+        watch::set(&folders);
         l.tracks.retain(|t| folders.iter().any(|f| std::path::Path::new(&t.path).starts_with(f)));
         l.extra = std::mem::take(&mut g.extra);
         l.save();
@@ -625,6 +666,8 @@ fn handle(
             // comparaison par dossiers entiers : retirer « Musique » garde « Musique 2 »
             let remaining = l.folders.clone();
             l.tracks.retain(|t| remaining.iter().any(|f| std::path::Path::new(&t.path).starts_with(f)));
+            l.offline.retain(|f| remaining.contains(f));
+            watch::set(&remaining);
             l.save();
             send_library(&l, proxy);
         }

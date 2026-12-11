@@ -66,16 +66,37 @@ thread_local! {
     static ENV: std::cell::RefCell<Option<ICoreWebView2Environment>> = const { std::cell::RefCell::new(None) };
 }
 
-static ART_TX: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<(u64, Option<String>)>>> = std::sync::OnceLock::new();
+/// (numéro de requête, morceau, pochette en taille réelle ?)
+type ArtJob = (u64, Option<crate::library::LocalTrack>, bool);
 
-fn art_worker() -> std::sync::mpsc::Sender<(u64, Option<String>)> {
+static ART_TX: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<ArtJob>>> = std::sync::OnceLock::new();
+
+fn art_worker() -> std::sync::mpsc::Sender<ArtJob> {
     ART_TX
         .get_or_init(|| {
-            let (tx, rx) = std::sync::mpsc::channel::<(u64, Option<String>)>();
+            let (tx, rx) = std::sync::mpsc::channel::<ArtJob>();
             let _ = std::thread::Builder::new().name("pomme-art".into()).spawn(move || {
-                for (n, file) in rx {
-                    let art = file.and_then(|f| std::panic::catch_unwind(|| crate::library::artwork(&f)).ok().flatten());
+                let dir = crate::library::covers_dir();
+                let mut made = 0u32;
+                crate::library::prune_cache(&dir, crate::library::COVER_CACHE_MAX);
+                for (n, track, full) in rx {
+                    // listes et grilles : miniature en cache disque ; plein écran : pochette d'origine
+                    let art = track.and_then(|t| {
+                        std::panic::catch_unwind(|| {
+                            if full {
+                                crate::library::artwork(&t.path)
+                            } else {
+                                crate::library::thumbnail_in(&dir, &t)
+                            }
+                        })
+                        .ok()
+                        .flatten()
+                    });
                     crate::post(crate::UserEvent::Art(n, art));
+                    made += 1;
+                    if made % 200 == 0 {
+                        crate::library::prune_cache(&dir, crate::library::COVER_CACHE_MAX);
+                    }
                 }
             });
             Mutex::new(tx)
@@ -245,11 +266,12 @@ pub fn serve(webview: &wry::WebView, lib: Arc<Mutex<Library>>) {
                 crate::test_log(&format!("servi : {uri}"));
             }
             if let Some(id) = path.strip_prefix("art/") {
-                let file = lib.lock().unwrap().find(id).map(|t| t.path.clone());
+                let full = uri.contains("?s=full");
+                let file = lib.lock().unwrap().find(id).cloned();
                 let deferral = args.GetDeferral()?;
                 let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 PENDING.with(|p| p.borrow_mut().insert(n, (args.clone(), deferral)));
-                let _ = art_worker().send((n, file));
+                let _ = art_worker().send((n, file, full));
                 return Ok(());
             }
             let resp = respond(&env, resolve(&path))?;

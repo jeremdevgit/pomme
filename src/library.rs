@@ -37,6 +37,8 @@ pub struct LocalTrack {
     pub art: bool,
     /// date de modification (secondes) pour ne relire que ce qui a changé
     pub mtime: u64,
+    /// taille (octets) : avec la date, détecte un fichier modifié (0 = index d'une ancienne version)
+    pub size: u64,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -47,6 +49,126 @@ pub struct Library {
     /// fichiers glissés dans la fenêtre : lus sans être ajoutés à la bibliothèque
     #[serde(skip)]
     pub extra: Vec<LocalTrack>,
+    /// fichiers illisibles (étiquettes ou audio corrompus) : `[taille, date]` au moment de l'échec,
+    /// pour ne pas les relire à chaque analyse tant qu'ils ne changent pas
+    pub bad: HashMap<String, [u64; 2]>,
+    /// dossiers injoignables à la dernière analyse (disque réseau déconnecté, lecteur retiré) :
+    /// leurs morceaux sont conservés
+    #[serde(skip)]
+    pub offline: Vec<String>,
+}
+
+/// Un fichier trouvé sur le disque.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileMeta {
+    pub path: PathBuf,
+    pub size: u64,
+    pub mtime: u64,
+}
+
+/// Résultat de la comparaison entre l'index et le disque.
+#[derive(Debug, Default)]
+pub struct Plan {
+    /// morceaux inchangés (conservés tels quels)
+    pub reused: Vec<LocalTrack>,
+    /// fichiers nouveaux ou modifiés, à relire
+    pub to_read: Vec<FileMeta>,
+}
+
+fn under(path: &str, folder: &str) -> bool {
+    Path::new(path).starts_with(folder)
+}
+
+/// Logique pure du scan incrémental : ne relire que ce dont la taille ou la date a changé.
+/// Un fichier absent du disque disparaît, sauf s'il est dans un dossier injoignable
+/// (`offline`) : un disque réseau déconnecté ne vide pas la bibliothèque.
+pub fn plan(known: &mut HashMap<String, LocalTrack>, bad: &HashMap<String, [u64; 2]>, files: Vec<FileMeta>, offline: &[String]) -> Plan {
+    let mut out = Plan::default();
+    for f in files {
+        let key = f.path.to_string_lossy().to_string();
+        match known.remove(&key) {
+            // même date et même taille (ou index ancien sans taille : migration sans relecture)
+            Some(mut t) if t.mtime == f.mtime && (t.size == f.size || t.size == 0) => {
+                t.size = f.size;
+                out.reused.push(t);
+            }
+            _ => {
+                if bad.get(&key) == Some(&[f.size, f.mtime]) {
+                    continue;
+                }
+                out.to_read.push(f);
+            }
+        }
+    }
+    // morceaux dont le fichier n'a pas été revu : conservés seulement si leur dossier est injoignable
+    for (path, t) in known.drain() {
+        if offline.iter().any(|f| under(&path, f)) {
+            out.reused.push(t);
+        }
+    }
+    out
+}
+
+/// Modification détectée par la surveillance des dossiers.
+#[derive(Debug)]
+pub enum Change {
+    Upsert(Box<LocalTrack>),
+    /// fichier supprimé, ou dossier supprimé (tout ce qu'il contenait)
+    Remove(PathBuf),
+}
+
+fn is_audio(p: &Path) -> bool {
+    p.extension().and_then(|x| x.to_str()).is_some_and(|x| EXTENSIONS.contains(&x.to_ascii_lowercase().as_str()))
+}
+
+fn meta_of(path: &Path) -> Option<FileMeta> {
+    let m = std::fs::metadata(path).ok()?;
+    Some(FileMeta { path: path.to_path_buf(), size: m.len(), mtime: mtime_of(&m) })
+}
+
+fn mtime_of(m: &std::fs::Metadata) -> u64 {
+    m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Transforme des chemins signalés par le système en modifications (lit les étiquettes, sans
+/// verrou). Seuls les chemins situés dans les dossiers de la bibliothèque comptent.
+pub fn read_changes(paths: &[PathBuf], folders: &[String]) -> Vec<Change> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for p in paths {
+        if !seen.insert(p.clone()) || !folders.iter().any(|f| under(&p.to_string_lossy(), f)) {
+            continue;
+        }
+        match std::fs::metadata(p) {
+            Ok(m) if m.is_dir() => {
+                // dossier ajouté ou déplacé ici : son contenu est parcouru une fois
+                let mut files = Vec::new();
+                walk(p, &mut files, 0);
+                for f in files {
+                    if let Some(t) = read_guarded(&f) {
+                        out.push(Change::Upsert(Box::new(t)));
+                    }
+                }
+            }
+            Ok(_) if is_audio(p) => {
+                if let Some(f) = meta_of(p) {
+                    if let Some(t) = read_guarded(&f) {
+                        out.push(Change::Upsert(Box::new(t)));
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(_) => out.push(Change::Remove(p.clone())),
+        }
+    }
+    out
+}
+
+fn read_guarded(f: &FileMeta) -> Option<LocalTrack> {
+    // étiquettes malformées : le fichier est ignoré, la lecture continue
+    let mut t = std::panic::catch_unwind(|| read_track(&f.path, f.mtime)).ok().flatten()?;
+    t.size = f.size;
+    Some(t)
 }
 
 fn data_dir() -> PathBuf {
@@ -80,54 +202,134 @@ impl Library {
         self.tracks.iter().chain(self.extra.iter()).find(|t| t.id == id)
     }
 
-    /// Analyse les dossiers ; `progress` reçoit le nombre de fichiers traités.
-    pub fn scan(&mut self, progress: &dyn Fn(usize)) {
-        let known: HashMap<String, LocalTrack> = self.tracks.drain(..).map(|t| (t.path.clone(), t)).collect();
+    /// Analyse les dossiers ; `progress` reçoit le nombre de fichiers relus. Seuls les fichiers
+    /// nouveaux ou dont la taille ou la date a changé sont relus (en parallèle) ; les dossiers
+    /// injoignables gardent leurs morceaux.
+    pub fn scan(&mut self, progress: &dyn Fn(usize)) -> ScanStats {
+        let mut known: HashMap<String, LocalTrack> = self.tracks.drain(..).map(|t| (t.path.clone(), t)).collect();
         let mut files = Vec::new();
+        self.offline.clear();
         for f in &self.folders {
+            if std::fs::read_dir(f).is_err() {
+                self.offline.push(f.clone());
+                continue;
+            }
             walk(Path::new(f), &mut files, 0);
         }
-        files.sort();
-        files.dedup();
-        let mut out = Vec::with_capacity(files.len());
-        for (n, path) in files.iter().enumerate() {
-            let p = path.to_string_lossy().to_string();
-            let mtime = std::fs::metadata(path)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            match known.get(&p) {
-                Some(t) if t.mtime == mtime => {
-                    // une pochette a pu être ajoutée au dossier depuis la dernière analyse
-                    let mut t = t.clone();
-                    if !t.art {
-                        t.art = folder_cover(path).is_some();
-                    }
-                    out.push(t);
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        files.dedup_by(|a, b| a.path == b.path);
+        let present: Option<std::collections::HashSet<String>> =
+            (!self.bad.is_empty()).then(|| files.iter().map(|f| f.path.to_string_lossy().to_string()).collect());
+        let plan = plan(&mut known, &self.bad, files, &self.offline);
+        let mut stats = ScanStats { reused: plan.reused.len(), ..Default::default() };
+        let mut out = plan.reused;
+        // l'index des fichiers illisibles ne garde que ceux qui existent encore
+        if let Some(present) = present {
+            self.bad.retain(|p, _| present.contains(p) || self.offline.iter().any(|f| under(p, f)));
+        }
+        for (f, t) in read_parallel(plan.to_read, progress) {
+            stats.read += 1;
+            match t {
+                Some(t) => out.push(t),
+                None => {
+                    stats.failed += 1;
+                    self.bad.insert(f.path.to_string_lossy().to_string(), [f.size, f.mtime]);
                 }
-                _ => {
-                    // étiquettes malformées : le fichier est ignoré, l'analyse continue
-                    let read = std::panic::catch_unwind(|| read_track(path, mtime)).ok().flatten();
-                    if let Some(t) = read {
-                        out.push(t);
-                    }
-                }
-            }
-            if n % 50 == 0 {
-                progress(n);
             }
         }
-        out.sort_by(|a, b| {
-            (a.album_artist.to_lowercase(), a.album.to_lowercase(), a.disc, a.track)
-                .cmp(&(b.album_artist.to_lowercase(), b.album.to_lowercase(), b.disc, b.track))
-        });
+        out.sort_by_cached_key(sort_key);
         self.tracks = out;
+        stats
+    }
+
+    /// Applique les modifications signalées par la surveillance des dossiers (sans reparcourir
+    /// la bibliothèque). Renvoie vrai si la liste a changé.
+    pub fn apply_changes(&mut self, changes: Vec<Change>) -> bool {
+        let mut changed = false;
+        let mut index: HashMap<String, usize> = self.tracks.iter().enumerate().map(|(i, t)| (t.path.clone(), i)).collect();
+        let mut added = Vec::new();
+        for c in changes {
+            match c {
+                Change::Upsert(t) => {
+                    let t = *t;
+                    self.bad.remove(&t.path);
+                    match index.get(&t.path) {
+                        Some(&i) => self.tracks[i] = t,
+                        None => {
+                            index.insert(t.path.clone(), usize::MAX);
+                            added.push(t);
+                        }
+                    }
+                    changed = true;
+                }
+                Change::Remove(p) => {
+                    let n = self.tracks.len() + added.len();
+                    self.tracks.retain(|t| !Path::new(&t.path).starts_with(&p));
+                    added.retain(|t| !Path::new(&t.path).starts_with(&p));
+                    index.clear();
+                    index.extend(self.tracks.iter().enumerate().map(|(i, t)| (t.path.clone(), i)));
+                    changed |= n != self.tracks.len() + added.len();
+                }
+            }
+        }
+        if changed {
+            self.tracks.extend(added);
+            self.tracks.sort_by_cached_key(sort_key);
+        }
+        changed
     }
 }
 
-fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) {
+#[derive(Debug, Default, PartialEq)]
+pub struct ScanStats {
+    pub reused: usize,
+    pub read: usize,
+    pub failed: usize,
+}
+
+fn sort_key(t: &LocalTrack) -> (String, String, u32, u32) {
+    (t.album_artist.to_lowercase(), t.album.to_lowercase(), t.disc, t.track)
+}
+
+/// Lecture des étiquettes sur plusieurs fils ; `progress` est appelé par le fil appelant.
+fn read_parallel(files: Vec<FileMeta>, progress: &dyn Fn(usize)) -> Vec<(FileMeta, Option<LocalTrack>)> {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let total = files.len();
+    if total == 0 {
+        return Vec::new();
+    }
+    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 6).min(total);
+    let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let mut found: Vec<(usize, Option<LocalTrack>)> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..workers)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut v = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Relaxed);
+                        if i >= total {
+                            return v;
+                        }
+                        v.push((i, read_guarded(&files[i])));
+                        done.fetch_add(1, Relaxed);
+                    }
+                })
+            })
+            .collect();
+        progress(0);
+        while !hs.iter().all(|h| h.is_finished()) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            progress(done.load(Relaxed));
+        }
+        hs.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    });
+    found.sort_by_key(|(i, _)| *i);
+    // un fil perdu (cas improbable) laisserait des fichiers sans résultat : ils sont relus au prochain scan
+    let mut files = files.into_iter().map(Some).collect::<Vec<_>>();
+    found.into_iter().filter_map(|(i, t)| files[i].take().map(|f| (f, t))).collect()
+}
+
+fn walk(dir: &Path, out: &mut Vec<FileMeta>, depth: u32) {
     if depth > 12 {
         return;
     }
@@ -136,13 +338,10 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) {
         let p = e.path();
         match e.file_type() {
             Ok(t) if t.is_dir() => walk(&p, out, depth + 1),
-            Ok(t) if t.is_file() => {
-                let ok = p
-                    .extension()
-                    .and_then(|x| x.to_str())
-                    .is_some_and(|x| EXTENSIONS.contains(&x.to_ascii_lowercase().as_str()));
-                if ok {
-                    out.push(p);
+            Ok(t) if t.is_file() && is_audio(&p) => {
+                // sous Windows, la taille et la date viennent déjà de la lecture du dossier
+                if let Ok(m) = e.metadata() {
+                    out.push(FileMeta { path: p, size: m.len(), mtime: mtime_of(&m) });
                 }
             }
             _ => {}
@@ -211,8 +410,92 @@ fn read_track(path: &Path, mtime: u64) -> Option<LocalTrack> {
         gain,
         art: tag.is_some_and(|t| !t.pictures().is_empty()) || folder_cover(path).is_some(),
         mtime,
+        size: 0,
         path: p,
     })
+}
+
+// ── miniatures de pochettes : cache disque borné ────────────────────────
+
+/// Côté (pixels) des miniatures : assez pour une grille de pochettes en 4K.
+pub const THUMB: u32 = 256;
+/// Taille maximale du cache disque des miniatures.
+pub const COVER_CACHE_MAX: u64 = 150 * 1024 * 1024;
+
+pub fn covers_dir() -> PathBuf {
+    data_dir().join("covers")
+}
+
+/// Les morceaux d'un même album partagent une miniature (un fichier par album, pas par morceau).
+fn album_key(t: &LocalTrack) -> String {
+    id_of(&format!("{}\u{1}{}", t.album_artist, t.album))
+}
+
+/// Réduit une image (JPEG ou PNG) à `THUMB` pixels, en JPEG. Dimensions et mémoire bornées :
+/// une image corrompue ou démesurée donne `None`, jamais un plantage.
+pub fn make_thumb(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut r = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(10_000);
+    limits.max_image_height = Some(10_000);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    r.limits(limits);
+    let img = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| r.decode())).ok()?.ok()?;
+    let rgb = img.thumbnail(THUMB, THUMB).to_rgb8();
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82).encode_image(&rgb).ok()?;
+    Some(out)
+}
+
+/// Miniature d'un morceau : lue dans le cache `dir`, sinon créée puis enregistrée.
+pub fn thumbnail_in(dir: &Path, t: &LocalTrack) -> Option<(Vec<u8>, &'static str)> {
+    let file = dir.join(format!("{}.jpg", album_key(t)));
+    if let Ok(b) = std::fs::read(&file) {
+        if !b.is_empty() {
+            return Some((b, "image/jpeg"));
+        }
+    }
+    let (bytes, _) = artwork(&t.path)?;
+    match make_thumb(&bytes) {
+        Some(jpg) => {
+            let _ = std::fs::create_dir_all(dir);
+            let tmp = file.with_extension("tmp");
+            if std::fs::write(&tmp, &jpg).is_ok() && std::fs::rename(&tmp, &file).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+            }
+            Some((jpg, "image/jpeg"))
+        }
+        // format non décodable : l'image d'origine est servie telle quelle (rare)
+        None => artwork(&t.path),
+    }
+}
+
+/// Supprime les miniatures les plus anciennes au-delà de `max` octets (on redescend à 80 %).
+pub fn prune_cache(dir: &Path, max: u64) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            m.is_file().then(|| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    if total <= max {
+        return 0;
+    }
+    files.sort();
+    let mut removed = 0;
+    for (_, len, p) in files {
+        if total <= max / 10 * 8 {
+            break;
+        }
+        if std::fs::remove_file(&p).is_ok() {
+            total -= len;
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// Lecture d'un fichier isolé (glissé dans la fenêtre).
@@ -399,5 +682,188 @@ mod tests {
         let t = local_lyrics(&song.to_string_lossy()).unwrap();
         assert_eq!(t, "[00:01.00]Happy\n[00:02.00]to you\n");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ── scan incrémental, surveillance, miniatures ─────────────────────
+
+    fn meta(p: &str, size: u64, mtime: u64) -> FileMeta {
+        FileMeta { path: PathBuf::from(p), size, mtime }
+    }
+    fn track(p: &str, size: u64, mtime: u64) -> LocalTrack {
+        LocalTrack { id: id_of(p), path: p.into(), title: p.into(), size, mtime, ..Default::default() }
+    }
+    fn known(v: Vec<LocalTrack>) -> HashMap<String, LocalTrack> {
+        v.into_iter().map(|t| (t.path.clone(), t)).collect()
+    }
+
+    #[test]
+    fn plan_ne_relit_que_ce_qui_a_change() {
+        let mut k = known(vec![track("/m/a.mp3", 10, 5), track("/m/b.mp3", 10, 5), track("/m/c.mp3", 10, 5), track("/m/d.mp3", 10, 5)]);
+        let files = vec![meta("/m/a.mp3", 10, 5), meta("/m/b.mp3", 11, 5), meta("/m/c.mp3", 10, 6), meta("/m/new.mp3", 3, 1)];
+        let p = plan(&mut k, &HashMap::new(), files, &[]);
+        assert_eq!(p.reused.len(), 1, "a.mp3 inchangé");
+        let mut r: Vec<_> = p.to_read.iter().map(|f| f.path.to_string_lossy().to_string()).collect();
+        r.sort();
+        assert_eq!(r, ["/m/b.mp3", "/m/c.mp3", "/m/new.mp3"], "taille changée, date changée, nouveau");
+        // d.mp3 a disparu du disque : retiré
+        assert!(p.reused.iter().all(|t| t.path != "/m/d.mp3"));
+    }
+
+    #[test]
+    fn plan_migre_un_index_sans_taille_sans_relecture() {
+        let mut k = known(vec![track("/m/a.mp3", 0, 5)]);
+        let p = plan(&mut k, &HashMap::new(), vec![meta("/m/a.mp3", 99, 5)], &[]);
+        assert!(p.to_read.is_empty());
+        assert_eq!(p.reused[0].size, 99);
+    }
+
+    #[test]
+    fn plan_garde_les_morceaux_d_un_dossier_injoignable() {
+        let mut k = known(vec![track("/reseau/a.mp3", 1, 1), track("/local/b.mp3", 1, 1)]);
+        let p = plan(&mut k, &HashMap::new(), vec![], &["/reseau".to_string()]);
+        assert_eq!(p.reused.len(), 1);
+        assert_eq!(p.reused[0].path, "/reseau/a.mp3");
+    }
+
+    #[test]
+    fn plan_ignore_un_fichier_illisible_inchange_mais_le_relit_s_il_change() {
+        let mut bad = HashMap::new();
+        bad.insert("/m/x.mp3".to_string(), [7, 3]);
+        let p = plan(&mut HashMap::new(), &bad, vec![meta("/m/x.mp3", 7, 3)], &[]);
+        assert!(p.to_read.is_empty() && p.reused.is_empty());
+        let p = plan(&mut HashMap::new(), &bad, vec![meta("/m/x.mp3", 8, 3)], &[]);
+        assert_eq!(p.to_read.len(), 1);
+    }
+
+    fn lib_of(d: &Path) -> Library {
+        Library { folders: vec![d.to_string_lossy().to_string()], ..Default::default() }
+    }
+
+    #[test]
+    fn scan_complet_puis_incremental_avec_fichier_corrompu() {
+        let d = temp("scan");
+        for n in ["a", "b", "c"] {
+            fake_mp3(&d.join(format!("{n}.mp3")), None);
+        }
+        std::fs::write(d.join("casse.mp3"), b"ceci n'est pas de l'audio").unwrap();
+        std::fs::write(d.join("notes.txt"), b"ignore").unwrap();
+        let mut lib = lib_of(&d);
+        let s = lib.scan(&|_| {});
+        assert_eq!((s.read, s.failed, lib.tracks.len()), (4, 1, 3), "le fichier corrompu est ignoré sans bloquer");
+        let s = lib.scan(&|_| {});
+        assert_eq!((s.read, s.reused), (0, 3), "rien n'est relu, pas même le fichier corrompu");
+        // un fichier modifié (taille) et un fichier ajouté sont relus, un fichier supprimé disparaît
+        let mut data = std::fs::read(d.join("a.mp3")).unwrap();
+        data.extend(vec![0u8; 16]);
+        std::fs::write(d.join("a.mp3"), data).unwrap();
+        fake_mp3(&d.join("d.mp3"), None);
+        std::fs::remove_file(d.join("b.mp3")).unwrap();
+        let s = lib.scan(&|_| {});
+        assert_eq!(s.read, 2);
+        let names: Vec<_> = lib.tracks.iter().map(|t| t.title.clone()).collect();
+        assert_eq!(names.len(), 3);
+        assert!(!names.contains(&"b".to_string()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn dossier_deconnecte_garde_la_bibliotheque_et_la_retrouve() {
+        let d = temp("offline");
+        fake_mp3(&d.join("a.mp3"), None);
+        let mut lib = lib_of(&d);
+        lib.scan(&|_| {});
+        assert_eq!(lib.tracks.len(), 1);
+        let moved = d.with_extension("parti");
+        std::fs::rename(&d, &moved).unwrap();
+        lib.scan(&|_| {});
+        assert_eq!((lib.tracks.len(), lib.offline.len()), (1, 1), "dossier injoignable : morceaux conservés");
+        std::fs::rename(&moved, &d).unwrap();
+        let s = lib.scan(&|_| {});
+        assert_eq!((lib.tracks.len(), lib.offline.len(), s.read), (1, 0, 0));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn bibliotheque_vide_ou_sans_dossier() {
+        let mut lib = Library::default();
+        assert_eq!(lib.scan(&|_| {}), ScanStats::default());
+        let d = temp("vide-lib");
+        let mut lib = lib_of(&d);
+        lib.scan(&|_| {});
+        assert!(lib.tracks.is_empty() && lib.offline.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn surveillance_ajout_modification_suppression() {
+        let d = temp("watch");
+        fake_mp3(&d.join("a.mp3"), None);
+        let mut lib = lib_of(&d);
+        lib.scan(&|_| {});
+        let folders = lib.folders.clone();
+        // ajout d'un fichier, d'un dossier entier, et chemin hors bibliothèque
+        fake_mp3(&d.join("b.mp3"), None);
+        std::fs::create_dir_all(d.join("sous")).unwrap();
+        fake_mp3(&d.join("sous").join("c.mp3"), None);
+        let ch = read_changes(&[d.join("b.mp3"), d.join("sous"), PathBuf::from("/ailleurs/z.mp3"), d.join("notes.txt")], &folders);
+        assert!(lib.apply_changes(ch));
+        assert_eq!(lib.tracks.len(), 3);
+        // doublon : pas de second exemplaire
+        let ch = read_changes(&[d.join("b.mp3"), d.join("b.mp3")], &folders);
+        lib.apply_changes(ch);
+        assert_eq!(lib.tracks.len(), 3);
+        // suppression d'un fichier puis d'un dossier
+        std::fs::remove_file(d.join("a.mp3")).unwrap();
+        std::fs::remove_dir_all(d.join("sous")).unwrap();
+        let ch = read_changes(&[d.join("a.mp3"), d.join("sous").join("c.mp3"), d.join("sous")], &folders);
+        assert!(lib.apply_changes(ch));
+        assert_eq!(lib.tracks.len(), 1);
+        assert!(!lib.apply_changes(Vec::new()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x % 255) as u8, (y % 255) as u8, 90]));
+        let mut out = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+        out
+    }
+
+    #[test]
+    fn miniature_reduite_mise_en_cache_et_bornee() {
+        let d = temp("thumb");
+        let song = d.join("a.mp3");
+        fake_mp3(&song, None);
+        std::fs::write(d.join("cover.png"), png(900, 600)).unwrap();
+        let mut lib = lib_of(&d);
+        lib.scan(&|_| {});
+        let t = lib.tracks[0].clone();
+        let cache = d.join("cache");
+        let (jpg, mime) = thumbnail_in(&cache, &t).unwrap();
+        assert_eq!(mime, "image/jpeg");
+        let im = image::load_from_memory(&jpg).unwrap();
+        assert!(im.width() <= THUMB && im.height() <= THUMB && im.width() > 0, "{}x{}", im.width(), im.height());
+        assert!(jpg.len() < std::fs::metadata(d.join("cover.png")).unwrap().len() as usize);
+        // deuxième appel : servi depuis le disque, même sans la pochette d'origine
+        std::fs::remove_file(d.join("cover.png")).unwrap();
+        assert_eq!(thumbnail_in(&cache, &t).unwrap().0, jpg);
+        // élagage : sous la limite rien ne bouge, au-dessus les plus anciennes partent
+        assert_eq!(prune_cache(&cache, 1 << 30), 0);
+        for i in 0..10 {
+            std::fs::write(cache.join(format!("x{i}.jpg")), vec![0u8; 1000]).unwrap();
+        }
+        assert!(prune_cache(&cache, 5000) > 0);
+        let left: u64 = std::fs::read_dir(&cache).unwrap().flatten().map(|e| e.metadata().unwrap().len()).sum();
+        assert!(left <= 5000, "{left}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn miniature_d_une_image_corrompue_ou_demesuree() {
+        assert!(make_thumb(b"pas une image").is_none());
+        assert!(make_thumb(&[]).is_none());
+        let mut p = png(8, 8);
+        p.truncate(p.len() / 2);
+        assert!(make_thumb(&p).is_none());
     }
 }
