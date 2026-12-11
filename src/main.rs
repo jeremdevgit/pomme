@@ -13,6 +13,7 @@ mod audio;
 mod auth;
 mod config;
 mod discord;
+mod fade;
 mod glass;
 mod install;
 mod langue;
@@ -186,6 +187,7 @@ fn main() {
                 AudioEvent::Position(p) => format!("position {p:.2}"),
                 AudioEvent::Playing(p) => format!("lecture {p}"),
                 AudioEvent::Ended => "fin".into(),
+                AudioEvent::Advanced => "enchaîné".into(),
                 AudioEvent::Error(e) => format!("erreur {e}"),
             })
         });
@@ -544,6 +546,7 @@ fn audio_event_json(e: AudioEvent) -> Value {
         AudioEvent::Position(p) => json!({ "type": "local.position", "position": p }),
         AudioEvent::Playing(p) => json!({ "type": "local.playing", "playing": p }),
         AudioEvent::Ended => json!({ "type": "local.ended" }),
+        AudioEvent::Advanced => json!({ "type": "local.advanced" }),
         AudioEvent::Error(e) => json!({ "type": "local.error", "message": e }),
     }
 }
@@ -639,6 +642,16 @@ fn handle(
                     let _ = proxy.send_event(UserEvent::ToUi(json!({ "type": "local.error", "message": "Fichier introuvable" })));
                 }
             }
+        }
+        "audio.fade" => engine.send(AudioCmd::Crossfade(f("secs") as f32)),
+        "audio.preload" => {
+            // le morceau qui suivra : seul un fichier de la bibliothèque est préchargé
+            let next = library
+                .lock()
+                .unwrap()
+                .find(&s("id"))
+                .map(|t| (t.path.clone(), if v["normalize"].as_bool().unwrap_or(false) { t.gain } else { 0.0 }));
+            engine.send(AudioCmd::Preload(next));
         }
         "update.check" => update::check(v["manual"].as_bool().unwrap_or(false)),
         "update.install" => update::install(),
