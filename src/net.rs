@@ -14,8 +14,19 @@ pub struct LyricsRequest {
     pub key: String,
 }
 
+/// Configuration TLS commune : fournisseur cryptographique ring, choisi explicitement.
+#[allow(deprecated)] // rustls déprécie ring faute de post-quantique ; c'était déjà le fournisseur de ureq 3.5
+pub fn tls() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .build()
+}
+
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
+        .tls_config(tls())
         .timeout_global(Some(Duration::from_secs(8)))
         .user_agent(concat!("Pomme/", env!("CARGO_PKG_VERSION"), " (lecteur de musique libre)"))
         .build()

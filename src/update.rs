@@ -185,6 +185,7 @@ use std::time::Duration;
 
 fn agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
+        .tls_config(crate::net::tls())
         .timeout_global(Some(timeout))
         .https_only(true)
         .user_agent(concat!("Pomme/", env!("CARGO_PKG_VERSION")))
