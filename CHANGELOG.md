@@ -1,6 +1,6 @@
 # Historique des versions
 
-## Non publié
+## 0.6.0 — 2026-12-12 — Mise à jour automatique, fondu enchaîné, file d'attente
 
 - Mise à jour automatique signée : vérification 10 s après le lancement puis toutes les 24 h (désactivable dans les réglages, bouton « Rechercher maintenant »), bandeau « Version X disponible » avec les nouveautés en texte brut, téléchargement avec progression, vérification de la signature minisign (clé publique intégrée), puis installation silencieuse et relance de Pomme en gardant bibliothèque, réglages et session. Une version non strictement plus récente, un installateur sans signature ou à signature invalide, un nom de fichier inattendu ou une taille supérieure à 200 Mo sont refusés. La signature est liée au numéro de version annoncé (un ancien installateur ne peut pas être rejoué comme nouvelle version). Si l'installation échoue, l'ancienne version est relancée et un bandeau l'explique au lancement suivant, avec un lien vers la version. Seule connexion ajoutée : GitHub.
 - Dernière installation manuelle : la version qui contient ce système (cette version-ci) doit être installée à la main ; les suivantes se mettront à jour toutes seules.
