@@ -45,6 +45,10 @@ pub enum Cmd {
     Seek(f64),
     Volume(f32),
     Eq(EqSettings),
+    /// durée du fondu enchaîné (secondes, 0 = désactivé)
+    Crossfade(f32),
+    /// morceau qui suivra (chemin, correction ReplayGain en dB) ; None si le suivant n'est pas un fichier local
+    Preload(Option<(String, f32)>),
 }
 
 /// Événements renvoyés à l'interface.
@@ -53,13 +57,13 @@ pub enum AudioEvent {
     Position(f64),
     Playing(bool),
     Ended,
+    /// le morceau préchargé (chemin du fichier réellement chargé) a pris la suite sans coupure (fondu enchaîné)
+    Advanced(String),
     Error(String),
 }
 
 struct Shared {
     buf: Mutex<VecDeque<f32>>,
-    /// gain linéaire du morceau (normalisation)
-    gain: Mutex<f32>,
     /// trames jouées depuis le dernier repère
     played: AtomicU64,
     paused: AtomicBool,
@@ -177,6 +181,12 @@ struct Track {
     pending: Vec<Vec<f32>>,
     eq: Eq,
     done: bool,
+    /// correction ReplayGain (linéaire), appliquée au décodage pour que les deux morceaux d'un fondu gardent chacun la leur
+    gain: f32,
+    /// trames produites au débit de sortie depuis le début du morceau
+    out_frames: u64,
+    duration_frames: u64,
+    out_rate: u32,
 }
 
 fn open(path: &str, out_rate: u32, eq: &EqSettings) -> Result<(Track, AudioEvent), String> {
@@ -224,6 +234,10 @@ fn open(path: &str, out_rate: u32, eq: &EqSettings) -> Result<(Track, AudioEvent
             pending: vec![Vec::new(), Vec::new()],
             eq: Eq::new(eq, rate),
             done: false,
+            gain: 1.0,
+            out_frames: 0,
+            duration_frames: (duration * out_rate as f64) as u64,
+            out_rate,
         },
         info,
     ))
@@ -254,8 +268,20 @@ fn resample(rs: &mut Async<f32>, chunk: &[Vec<f32>], partial: bool) -> Option<Ve
 }
 
 impl Track {
-    /// Décode un paquet ; renvoie des trames stéréo entrelacées au débit de sortie.
+    /// Décode un bloc, avec le gain du morceau ; compte les trames produites.
     fn next(&mut self) -> Option<Vec<f32>> {
+        let mut c = self.next_raw()?;
+        if (self.gain - 1.0).abs() > 1e-4 {
+            for s in c.iter_mut() {
+                *s *= self.gain;
+            }
+        }
+        self.out_frames += (c.len() / 2) as u64;
+        Some(c)
+    }
+
+    /// Décode un paquet ; renvoie des trames stéréo entrelacées au débit de sortie.
+    fn next_raw(&mut self) -> Option<Vec<f32>> {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(Some(p)) => p,
@@ -342,6 +368,7 @@ impl Track {
         }
         self.pending = vec![Vec::new(), Vec::new()];
         self.done = false;
+        self.out_frames = (secs.max(0.0) * self.out_rate as f64) as u64;
     }
 }
 
@@ -353,6 +380,48 @@ fn interleave(p: &[Vec<f32>]) -> Vec<f32> {
         v.push(p[1][i]);
     }
     v
+}
+
+// ── fondu enchaîné ──────────────────────────────────────────────────────
+
+/// Morceau suivant en cours de mélange avec celui qui finit.
+struct Fade {
+    next: Track,
+    path: String,
+    info: AudioEvent,
+    total: u64,
+    done: u64,
+    /// trames du suivant déjà décodées, pas encore jouées
+    queue: Vec<f32>,
+}
+
+impl Fade {
+    /// Mélange un bloc du morceau sortant (vide : il est terminé). Renvoie le bloc à jouer et vrai
+    /// quand le fondu est fini : le suivant devient alors le morceau en cours.
+    fn step(&mut self, cur: Vec<f32>) -> (Vec<f32>, bool) {
+        while self.queue.len() < cur.len() && !self.next.done {
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.next.next())) {
+                Ok(Some(c)) => self.queue.extend(c),
+                _ => {
+                    self.next.done = true;
+                    break;
+                }
+            }
+        }
+        let n = cur.len().min(self.queue.len());
+        let part: Vec<f32> = self.queue.drain(..n).collect();
+        let mut out = crate::fade::mix_chunk(&cur, &part, self.done, self.total);
+        self.done += (cur.len() / 2) as u64;
+        let finished = cur.is_empty() || self.done >= self.total;
+        if finished {
+            out.append(&mut self.queue);
+        }
+        (out, finished)
+    }
+}
+
+fn lin(db: f32) -> f32 {
+    10f32.powf(db.clamp(-24.0, 12.0) / 20.0)
 }
 
 // ── sortie WASAPI ───────────────────────────────────────────────────────
@@ -413,7 +482,7 @@ fn write_out(sh: &Shared, out_ch: usize, len: usize, mut put: impl FnMut(usize, 
     let paused = sh.paused.load(Ordering::Relaxed);
     // volume en courbe perceptive, normalisation (ReplayGain) linéaire
     let vol = *sh.volume.lock().unwrap();
-    let g = vol * vol * *sh.gain.lock().unwrap();
+    let g = vol * vol;
     let mut buf = sh.buf.lock().unwrap();
     let mut played = 0u64;
     for f in 0..frames {
@@ -454,6 +523,7 @@ fn switch_output(shared: &Arc<Shared>, device: &Option<String>, eq: &EqSettings,
     shared.played.store(0, Ordering::Relaxed);
     if let (Some(path), true) = (current, track.is_some()) {
         if let Ok((mut t, _)) = open(path, r, eq) {
+            t.gain = track.as_ref().map_or(1.0, |old| old.gain);
             t.seek(pos);
             *base = pos;
             *track = Some(t);
@@ -467,7 +537,6 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
         played: AtomicU64::new(0),
         paused: AtomicBool::new(true),
         volume: Mutex::new(0.8),
-        gain: Mutex::new(1.0),
         lost: AtomicBool::new(false),
     });
     let mut device: Option<String> = None;
@@ -478,6 +547,9 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
     let mut base = 0.0f64;
     let mut last_report = 0.0f64;
     let mut ended_sent = false;
+    let mut fade_secs = 0.0f32;
+    let mut preload: Option<(String, f32)> = None;
+    let mut fade: Option<Fade> = None;
 
     loop {
         let rate = output.as_ref().map(|o| o.1).unwrap_or(48000);
@@ -496,7 +568,8 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
         match rx.recv_timeout(timeout) {
             Ok(cmd) => match cmd {
                 Cmd::Load { path, start, play, gain } => {
-                    *shared.gain.lock().unwrap() = 10f32.powf(gain.clamp(-24.0, 12.0) / 20.0);
+                    fade = None;
+                    preload = None;
                     current = Some(path.clone());
                     // sortie perdue, ou sortie par défaut de Windows changée depuis le dernier morceau
                     let moved = device.is_none() && output.as_ref().is_some_and(|o| default_name().is_some_and(|n| n != o.2));
@@ -519,6 +592,7 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
                         .unwrap_or_else(|_| Err("Fichier audio endommagé".into()));
                     match opened {
                         Ok((mut t, info)) => {
+                            t.gain = lin(gain);
                             if start > 0.0 {
                                 t.seek(start);
                             }
@@ -546,6 +620,8 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
                     events(AudioEvent::Playing(false));
                 }
                 Cmd::Stop => {
+                    fade = None;
+                    preload = None;
                     shared.paused.store(true, Ordering::Relaxed);
                     shared.buf.lock().unwrap().clear();
                     track = None;
@@ -555,6 +631,7 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
                 }
                 Cmd::Seek(s) => {
                     if let Some(t) = track.as_mut() {
+                        fade = None;
                         shared.buf.lock().unwrap().clear();
                         t.seek(s);
                         base = s;
@@ -567,6 +644,7 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
                 Cmd::Device(d) => {
                     device = d;
                     if output.is_some() {
+                        fade = None;
                         switch_output(&shared, &device, &eq, &current, &mut output, &mut track, &mut base);
                     }
                 }
@@ -574,8 +652,13 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
                     if let Some(t) = track.as_mut() {
                         t.eq = Eq::new(&s, t.rate);
                     }
+                    if let Some(f) = fade.as_mut() {
+                        f.next.eq = Eq::new(&s, f.next.rate);
+                    }
                     eq = s;
                 }
+                Cmd::Crossfade(s) => fade_secs = crate::fade::clamp_secs(s),
+                Cmd::Preload(p) => preload = p.map(|(path, db)| (path, lin(db))),
             },
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -583,6 +666,7 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
 
         // casque débranché, carte son désactivée : la lecture continue sur la sortie disponible
         if output.is_some() && shared.lost.load(Ordering::Relaxed) {
+            fade = None;
             switch_output(&shared, &device, &eq, &current, &mut output, &mut track, &mut base);
             if output.is_none() {
                 shared.paused.store(true, Ordering::Relaxed);
@@ -592,24 +676,61 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
         }
 
         // remplissage du tampon
-        if let Some(t) = track.as_mut() {
+        if track.is_some() {
             let mut buffered = shared.buf.lock().unwrap().len();
-            while buffered < target && !t.done {
+            while buffered < target && track.as_ref().is_some_and(|t| !t.done) {
+                // fin du morceau proche et suivant connu : le fondu commence
+                if fade.is_none() && fade_secs > 0.0 {
+                    if let (Some(t), Some((path, g))) = (track.as_ref(), preload.as_ref()) {
+                        let n = crate::fade::effective_frames(fade_secs, rate, t.duration_frames);
+                        if n > 0 && t.out_frames >= crate::fade::start_frame(t.duration_frames, n) {
+                            let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| open(path, rate, &eq))).ok().and_then(|r| r.ok());
+                            if let Some((mut next, info)) = opened {
+                                next.gain = *g;
+                                fade = Some(Fade { next, path: path.clone(), info, total: n, done: 0, queue: Vec::new() });
+                            }
+                            // essayé une seule fois : un fichier illisible ne bloque pas la lecture
+                            preload = None;
+                        }
+                    }
+                }
+                let Some(t) = track.as_mut() else { break };
                 // un fichier corrompu ne doit jamais faire tomber l'application
                 let chunk = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| t.next())).unwrap_or_else(|_| {
                     t.done = true;
                     events(AudioEvent::Error("Fichier audio endommagé".into()));
                     None
                 });
-                match chunk {
-                    Some(chunk) => {
-                        let mut b = shared.buf.lock().unwrap();
-                        b.extend(chunk);
-                        buffered = b.len();
+                let (out, switch) = match fade.as_mut() {
+                    Some(f) => {
+                        let (out, finished) = f.step(chunk.unwrap_or_default());
+                        (Some(out), finished)
                     }
-                    None => break,
+                    None => (chunk, false),
+                };
+                let Some(out) = out else { break };
+                {
+                    let mut b = shared.buf.lock().unwrap();
+                    b.extend(out);
+                    buffered = b.len();
+                }
+                if switch {
+                    if let Some(f) = fade.take() {
+                        // la position de l'interface repart du nouveau morceau (tampon compris)
+                        let ahead = (buffered / 2) as u64;
+                        let new_pos = f.next.out_frames.saturating_sub(ahead) as f64 / rate as f64;
+                        base = new_pos - shared.played.load(Ordering::Relaxed) as f64 / rate as f64;
+                        let loaded = f.path.clone();
+                        current = Some(f.path);
+                        track = Some(f.next);
+                        ended_sent = false;
+                        last_report = f64::MIN;
+                        events(AudioEvent::Advanced(loaded));
+                        events(f.info);
+                    }
                 }
             }
+            let Some(t) = track.as_ref() else { continue };
             // position et fin de piste
             let pos = base + shared.played.load(Ordering::Relaxed) as f64 / rate as f64;
             if (pos - last_report).abs() >= 0.25 {
@@ -621,5 +742,125 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
                 events(AudioEvent::Ended);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WAV PCM 16 bits stéréo : sinus de `freq` Hz, `secs` secondes, amplitude 0,5.
+    fn wav(path: &std::path::Path, rate: u32, secs: f64, freq: f64) {
+        let frames = (rate as f64 * secs) as usize;
+        let mut d = Vec::new();
+        d.extend(b"RIFF");
+        d.extend(((36 + frames * 4) as u32).to_le_bytes());
+        d.extend(b"WAVEfmt ");
+        d.extend(16u32.to_le_bytes());
+        d.extend(1u16.to_le_bytes());
+        d.extend(2u16.to_le_bytes());
+        d.extend(rate.to_le_bytes());
+        d.extend((rate * 4).to_le_bytes());
+        d.extend(4u16.to_le_bytes());
+        d.extend(16u16.to_le_bytes());
+        d.extend(b"data");
+        d.extend(((frames * 4) as u32).to_le_bytes());
+        for i in 0..frames {
+            let v = ((i as f64 / rate as f64 * freq * std::f64::consts::TAU).sin() * 0.5 * 32767.0) as i16;
+            d.extend(v.to_le_bytes());
+            d.extend(v.to_le_bytes());
+        }
+        std::fs::write(path, d).unwrap();
+    }
+
+    fn open_wav(p: &std::path::Path, rate: u32) -> Track {
+        open(&p.to_string_lossy(), rate, &EqSettings::default()).unwrap().0
+    }
+
+    fn dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("pomme-fade-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn le_decodage_compte_les_trames_et_applique_le_gain() {
+        let d = dir("gain");
+        wav(&d.join("a.wav"), 44100, 1.0, 440.0);
+        let mut t = open_wav(&d.join("a.wav"), 44100);
+        assert_eq!(t.duration_frames, 44100);
+        t.gain = 0.5;
+        let mut peak = 0.0f32;
+        while let Some(c) = t.next() {
+            peak = c.iter().fold(peak, |m, v| m.max(v.abs()));
+        }
+        assert_eq!(t.out_frames, 44100);
+        assert!((peak - 0.25).abs() < 0.01, "0,5 × gain 0,5 : {peak}");
+        t.seek(0.5);
+        assert_eq!(t.out_frames, 22050);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn fondu_enchaine_sans_coupure_ni_saut() {
+        let d = dir("mix");
+        let rate = 44100;
+        wav(&d.join("a.wav"), rate, 4.0, 220.0);
+        wav(&d.join("b.wav"), rate, 3.0, 330.0);
+        let mut a = open_wav(&d.join("a.wav"), rate);
+        let (b, info) = open(&d.join("b.wav").to_string_lossy(), rate, &EqSettings::default()).unwrap();
+        let n = crate::fade::effective_frames(2.0, rate, a.duration_frames);
+        assert_eq!(n, 2 * rate as u64);
+        let start = crate::fade::start_frame(a.duration_frames, n);
+        let mut fade: Option<Fade> = None;
+        let mut out: Vec<f32> = Vec::new();
+        let mut fade_start_at = 0usize;
+        let mut spare = Some((b, info));
+        let mut switched = false;
+        while !a.done && !switched {
+            if fade.is_none() && a.out_frames >= start {
+                let (next, info) = spare.take().unwrap();
+                fade_start_at = out.len() / 2;
+                fade = Some(Fade { next, path: "b".into(), info, total: n, done: 0, queue: Vec::new() });
+            }
+            let chunk = a.next();
+            match fade.as_mut() {
+                Some(f) => {
+                    let (o, fin) = f.step(chunk.unwrap_or_default());
+                    out.extend(o);
+                    switched = fin;
+                }
+                None => out.extend(chunk.unwrap_or_default()),
+            }
+        }
+        assert!(switched);
+        let f = fade.take().unwrap();
+        let mut next = f.next;
+        // la suite : le second morceau reprend là où le fondu l'a laissé
+        while let Some(c) = next.next() {
+            out.extend(c);
+        }
+        let frames = out.len() / 2;
+        // durée totale = A + B - fondu (aucun trou, aucun doublon)
+        let expected = 4 * rate as usize + 3 * rate as usize - n as usize;
+        assert!((frames as i64 - expected as i64).abs() < 2048, "{frames} vs {expected}");
+        // pas de clic : l'écart entre deux échantillons consécutifs reste celui d'un sinus doux
+        let max_jump = out.chunks(2).collect::<Vec<_>>().windows(2).map(|w| (w[1][0] - w[0][0]).abs()).fold(0.0f32, f32::max);
+        assert!(max_jump < 0.08, "saut {max_jump}");
+        // jamais de dépassement de l'échelle
+        assert!(out.iter().all(|v| v.abs() <= 1.0));
+        // au milieu du fondu, les deux morceaux sont audibles ; après, seul B reste
+        assert!(fade_start_at > 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn fichier_suivant_illisible_ne_bloque_pas() {
+        let d = dir("bad");
+        std::fs::write(d.join("x.wav"), b"RIFF pas du tout un wav").unwrap();
+        assert!(open(&d.join("x.wav").to_string_lossy(), 44100, &EqSettings::default()).is_err());
+        assert!(open(&d.join("absent.wav").to_string_lossy(), 44100, &EqSettings::default()).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

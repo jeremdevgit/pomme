@@ -18,6 +18,7 @@ const INDEX: &str = include_str!("../ui/index.html");
 const STYLE: &str = include_str!("../ui/style.css");
 const APP: &str = include_str!("../ui/app.js");
 const LANGUE: &str = include_str!("../ui/langue.js");
+const LOGIQUE: &str = include_str!("../ui/logique.js");
 const CHARGEUR: &str = include_str!("../ui/textes-chargeur.js");
 // traductions : seule celle de la langue choisie est chargée
 const TEXTES: [(&str, &str); 7] = [
@@ -44,6 +45,7 @@ fn resolve(path: &str) -> Option<(Vec<u8>, &'static str, &'static str)> {
         "" | "index.html" => (INDEX.as_bytes().to_vec(), "text/html; charset=utf-8", no_cache),
         "style.css" => (STYLE.as_bytes().to_vec(), "text/css; charset=utf-8", no_cache),
         "app.js" => (APP.as_bytes().to_vec(), "text/javascript; charset=utf-8", no_cache),
+        "logique.js" => (LOGIQUE.as_bytes().to_vec(), "text/javascript; charset=utf-8", no_cache),
         "langue.js" => (LANGUE.as_bytes().to_vec(), "text/javascript; charset=utf-8", no_cache),
         "textes-chargeur.js" => (CHARGEUR.as_bytes().to_vec(), "text/javascript; charset=utf-8", no_cache),
         p if p.starts_with("textes/") => {
@@ -66,16 +68,37 @@ thread_local! {
     static ENV: std::cell::RefCell<Option<ICoreWebView2Environment>> = const { std::cell::RefCell::new(None) };
 }
 
-static ART_TX: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<(u64, Option<String>)>>> = std::sync::OnceLock::new();
+/// (numéro de requête, morceau, pochette en taille réelle ?)
+type ArtJob = (u64, Option<crate::library::LocalTrack>, bool);
 
-fn art_worker() -> std::sync::mpsc::Sender<(u64, Option<String>)> {
+static ART_TX: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<ArtJob>>> = std::sync::OnceLock::new();
+
+fn art_worker() -> std::sync::mpsc::Sender<ArtJob> {
     ART_TX
         .get_or_init(|| {
-            let (tx, rx) = std::sync::mpsc::channel::<(u64, Option<String>)>();
+            let (tx, rx) = std::sync::mpsc::channel::<ArtJob>();
             let _ = std::thread::Builder::new().name("pomme-art".into()).spawn(move || {
-                for (n, file) in rx {
-                    let art = file.and_then(|f| std::panic::catch_unwind(|| crate::library::artwork(&f)).ok().flatten());
+                let dir = crate::library::covers_dir();
+                let mut made = 0u32;
+                crate::library::prune_cache(&dir, crate::library::COVER_CACHE_MAX);
+                for (n, track, full) in rx {
+                    // listes et grilles : miniature en cache disque ; plein écran : pochette d'origine
+                    let art = track.and_then(|t| {
+                        std::panic::catch_unwind(|| {
+                            if full {
+                                crate::library::artwork(&t.path)
+                            } else {
+                                crate::library::thumbnail_in(&dir, &t)
+                            }
+                        })
+                        .ok()
+                        .flatten()
+                    });
                     crate::post(crate::UserEvent::Art(n, art));
+                    made += 1;
+                    if made % 200 == 0 {
+                        crate::library::prune_cache(&dir, crate::library::COVER_CACHE_MAX);
+                    }
                 }
             });
             Mutex::new(tx)
@@ -245,11 +268,12 @@ pub fn serve(webview: &wry::WebView, lib: Arc<Mutex<Library>>) {
                 crate::test_log(&format!("servi : {uri}"));
             }
             if let Some(id) = path.strip_prefix("art/") {
-                let file = lib.lock().unwrap().find(id).map(|t| t.path.clone());
+                let full = uri.contains("?s=full");
+                let file = crate::lock_lib(&lib).find(id).cloned();
                 let deferral = args.GetDeferral()?;
                 let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 PENDING.with(|p| p.borrow_mut().insert(n, (args.clone(), deferral)));
-                let _ = art_worker().send((n, file));
+                let _ = art_worker().send((n, file, full));
                 return Ok(());
             }
             let resp = respond(&env, resolve(&path))?;

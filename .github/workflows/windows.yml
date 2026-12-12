@@ -43,6 +43,8 @@ jobs:
           node tests/player-js.cjs
           node tests/lrc-js.cjs
           node tests/update-js.cjs
+          node tests/queue-js.cjs
+          node tests/shortcuts-js.cjs
 
       - name: Tests Rust (diffusion et sécurité des trames)
         run: cargo test --locked
@@ -76,7 +78,7 @@ jobs:
           # seule la publication d'une version signe : les secrets n'existent dans aucun autre job
           if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw "Secret UPDATE_SIGNING_KEY absent : l'installateur ne peut pas etre signe, version non publiee." }
           # CLI épinglée ; la version annoncée est liée à la signature (commentaire signé)
-          $version = $env:RELEASE_TAG -replace '^v', ''
+          $version = $env:RELEASE_TAG -replace '^[vV]', ''
           npx --yes @tauri-apps/cli@2.13.0 signer sign --app-version $version dist/Pomme-Setup.exe
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path dist/Pomme-Setup.exe.sig)) { throw "Echec de la signature de Pomme-Setup.exe" }
       - name: Ajout des fichiers vérifiés à la version publiée
