@@ -4,6 +4,11 @@ updates:
     directory: /
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    ignore:
+      # windows doit rester sur la version utilisée par wry / webview2-com (0.61-0.62) :
+      # supprimer cette règle quand wry passera à windows >= 0.63
+      - dependency-name: windows
+        versions: [">= 0.63"]
     groups:
       minor-and-patch:
         update-types: [minor, patch]
