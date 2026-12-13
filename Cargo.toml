@@ -25,7 +25,7 @@ windows = { version = "0.62", features = [
 symphonia = { version = "0.6", default-features = false, features = ["flac", "alac", "mp1", "mp2", "mp3", "aac", "adpcm", "isomp4", "mkv", "caf", "wav", "pcm", "ogg", "vorbis", "aiff"] }
 cpal = "0.18"
 rubato = "5"
-lofty = "0.25"
+lofty = "0.26"
 souvlaki = "0.9"
 # ureq 3.6 prend aws-lc-rs (bibliothèque C, chemins de compilation dans le binaire) par défaut :
 # on garde ring, fourni explicitement via `net::tls()`.
