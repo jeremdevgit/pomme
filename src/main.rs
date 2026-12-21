@@ -1090,7 +1090,7 @@ mod tests {
     fn deplacement_sans_redimensionner_la_vue_et_fond_assorti() {
         let all = include_str!("main.rs");
         // code de l'application seulement (ces tests citent eux-mêmes les motifs cherchés)
-        let src = &all[..all.find("#[cfg(test)]\nmod tests").unwrap()];
+        let src = &all[..all.rfind("#[cfg(test)]").unwrap()];
         let moved = src
             .find("WindowEvent::Moved(_)")
             .expect("gestion du déplacement");
