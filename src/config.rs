@@ -70,6 +70,8 @@ impl WindowGeom {
     }
 
     /// Taille en pixels physiques sur un écran à l'échelle `scale` (arrondi comme tao).
+    /// (tao fait cette conversion lui-même au rétablissement : utilisée par les tests.)
+    #[cfg(test)]
     pub fn physical_size(&self, scale: f64) -> (u32, u32) {
         (
             (self.w * scale).round() as u32,
