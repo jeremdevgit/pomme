@@ -38,7 +38,11 @@ pub fn render_icon(size: u32) -> Vec<u8> {
 }
 
 fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
 }
 
 /// Couleur RGBA (0..1) au point (x, y) de l'icône (coordonnées 0..1).
@@ -63,7 +67,8 @@ fn sample(x: f32, y: f32) -> [f32; 4] {
     }
 
     // pomme : deux lobes, creux en haut, légère pointe en bas
-    let lobe = |cx: f32| ((x - cx).powi(2) / 0.26f32.powi(2) + (y - 0.6).powi(2) / 0.27f32.powi(2)).sqrt();
+    let lobe =
+        |cx: f32| ((x - cx).powi(2) / 0.26f32.powi(2) + (y - 0.6).powi(2) / 0.27f32.powi(2)).sqrt();
     let notch = ((x - 0.5).powi(2) + (y - 0.31).powi(2)).sqrt() < 0.075;
     let bottom = ((x - 0.5).powi(2) + (y - 0.86).powi(2)).sqrt() < 0.05 && y > 0.84;
     let in_apple = (lobe(0.39) < 1.0 || lobe(0.61) < 1.0) && !notch && !bottom;

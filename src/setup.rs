@@ -46,16 +46,24 @@ pub fn run(mode: Mode, args: &[String]) {
             }
             let dir = install::installed_dir()
                 .filter(|d| d.join(install::APP_EXE).is_file())
-                .or_else(|| Some(PathBuf::from(&o.dir)).filter(|d| d.join(install::APP_EXE).is_file()))
+                .or_else(|| {
+                    Some(PathBuf::from(&o.dir)).filter(|d| d.join(install::APP_EXE).is_file())
+                })
                 .unwrap_or_else(install::default_dir);
-            let _ = std::process::Command::new(dir.join(install::APP_EXE)).current_dir(&dir).spawn();
+            let _ = std::process::Command::new(dir.join(install::APP_EXE))
+                .current_dir(&dir)
+                .spawn();
         }
         std::process::exit(if ok { 0 } else { 1 });
     }
 
     let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
     let proxy = event_loop.create_proxy();
-    let title = if mode == Mode::Setup { "Installer Pomme" } else { "Pomme — désinstaller ou réparer" };
+    let title = if mode == Mode::Setup {
+        "Installer Pomme"
+    } else {
+        "Pomme — désinstaller ou réparer"
+    };
     let window = WindowBuilder::new()
         .with_title(title)
         .with_inner_size(tao::dpi::LogicalSize::new(640.0, 660.0))
@@ -83,7 +91,9 @@ pub fn run(mode: Mode, args: &[String]) {
                 let _ = webview.evaluate_script(&format!("window.setup&&setup.recv({v})"));
             }
             Event::UserEvent(Ev::Ipc(msg)) => {
-                let Ok(v) = serde_json::from_str::<Value>(&msg) else { return };
+                let Ok(v) = serde_json::from_str::<Value>(&msg) else {
+                    return;
+                };
                 let send = {
                     let p = proxy.clone();
                     move |v: Value| {
@@ -106,15 +116,26 @@ pub fn run(mode: Mode, args: &[String]) {
                         }))
                     }
                     "browse" => {
-                        if let Some(d) = crate::glass::pick_folder(window.hwnd() as isize, crate::langue::tr("Choisir le dossier d'installation")) {
+                        if let Some(d) = crate::glass::pick_folder(
+                            window.hwnd() as isize,
+                            crate::langue::tr("Choisir le dossier d'installation"),
+                        ) {
                             let p = std::path::PathBuf::from(&d);
-                            let d = if p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Pomme")) { p } else { p.join("Pomme") };
+                            let d = if p
+                                .file_name()
+                                .is_some_and(|n| n.eq_ignore_ascii_case("Pomme"))
+                            {
+                                p
+                            } else {
+                                p.join("Pomme")
+                            };
                             send(json!({ "type": "dir", "dir": d.to_string_lossy() }));
                         }
                     }
                     "run" => {
                         let task = v["task"].as_str().unwrap_or("").to_string();
-                        let opts: Options = serde_json::from_value(v["opts"].clone()).unwrap_or_default();
+                        let opts: Options =
+                            serde_json::from_value(v["opts"].clone()).unwrap_or_default();
                         std::thread::spawn(move || {
                             let step = |s: &str| send(json!({ "type": "step", "text": s }));
                             let r = match task.as_str() {
@@ -127,20 +148,27 @@ pub fn run(mode: Mode, args: &[String]) {
                                 UNINSTALLED.store(true, Ordering::Relaxed);
                             }
                             match r {
-                                Ok(notes) => send(json!({ "type": "done", "ok": true, "notes": notes })),
+                                Ok(notes) => {
+                                    send(json!({ "type": "done", "ok": true, "notes": notes }))
+                                }
                                 Err(e) => send(json!({ "type": "done", "ok": false, "error": e })),
                             }
                         });
                     }
                     "launch" => {
                         let dir = install::installed_dir().unwrap_or_else(install::default_dir);
-                        let _ = std::process::Command::new(dir.join(install::APP_EXE)).current_dir(&dir).spawn();
+                        let _ = std::process::Command::new(dir.join(install::APP_EXE))
+                            .current_dir(&dir)
+                            .spawn();
                     }
                     "close" => *flow = ControlFlow::Exit,
                     _ => {}
                 }
             }
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *flow = ControlFlow::Exit,
             Event::LoopDestroyed => {
                 if UNINSTALLED.load(Ordering::Relaxed) {
                     install::finish_uninstall();

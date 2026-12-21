@@ -41,7 +41,11 @@ pub fn dir() -> PathBuf {
     std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join(if std::env::var_os("POMME_TEST").is_some() { "PommeTest" } else { "Pomme" })
+        .join(if std::env::var_os("POMME_TEST").is_some() {
+            "PommeTest"
+        } else {
+            "Pomme"
+        })
 }
 
 impl Config {
@@ -82,7 +86,12 @@ pub fn set_autostart(on: bool) {
     use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
     match (on, std::env::current_exe()) {
         (true, Ok(exe)) => {
-            crate::sys::reg_set_str(HKEY_CURRENT_USER, RUN_KEY, "Pomme", &format!("\"{}\" --minimized", exe.display()));
+            crate::sys::reg_set_str(
+                HKEY_CURRENT_USER,
+                RUN_KEY,
+                "Pomme",
+                &format!("\"{}\" --minimized", exe.display()),
+            );
         }
         _ => crate::sys::reg_delete_value(HKEY_CURRENT_USER, RUN_KEY, "Pomme"),
     }

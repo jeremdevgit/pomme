@@ -89,9 +89,15 @@ fn browser_args(gpu: bool) -> String {
 /// Instance unique : une seconde ouverture réveille la première.
 fn single_instance() -> bool {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
-    use windows_sys::Win32::System::Threading::{CreateEventW, CreateMutexW, SetEvent, WaitForSingleObject};
+    use windows_sys::Win32::System::Threading::{
+        CreateEventW, CreateMutexW, SetEvent, WaitForSingleObject,
+    };
     // instance de test séparée (POMME_TEST) : ne gêne pas un Pomme déjà ouvert
-    let tag = if std::env::var_os("POMME_TEST").is_some() { "PommeTest" } else { "Pomme" };
+    let tag = if std::env::var_os("POMME_TEST").is_some() {
+        "PommeTest"
+    } else {
+        "Pomme"
+    };
     let m = sys::w(&format!("Local\\{tag}.instance"));
     let e = sys::w(&format!("Local\\{tag}.show"));
     let q = sys::w(&format!("Local\\{tag}.quit"));
@@ -105,7 +111,13 @@ fn single_instance() -> bool {
             return false;
         }
         // réveil par une seconde ouverture, fermeture demandée par l'installateur
-        for (ev, action) in [(ev as usize, "open"), (CreateEventW(std::ptr::null(), 0, 0, q.as_ptr()) as usize, "quit")] {
+        for (ev, action) in [
+            (ev as usize, "open"),
+            (
+                CreateEventW(std::ptr::null(), 0, 0, q.as_ptr()) as usize,
+                "quit",
+            ),
+        ] {
             std::thread::spawn(move || loop {
                 if WaitForSingleObject(ev as _, u32::MAX) == 0 {
                     post(UserEvent::Tray(action));
@@ -120,7 +132,12 @@ fn make_tray() -> Option<tray_icon::TrayIcon> {
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     TrayIconEvent::set_event_handler(Some(|e: TrayIconEvent| {
-        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } = e
+        {
             post(UserEvent::Tray("open"));
         }
     }));
@@ -145,7 +162,10 @@ fn make_tray() -> Option<tray_icon::TrayIcon> {
         &MenuItem::with_id("quit", langue::tr("Quitter"), true, None),
     ]);
     let icon = tray_icon::Icon::from_rgba(assets::icon_rgba(32), 32, 32).ok();
-    let mut b = TrayIconBuilder::new().with_tooltip("Pomme").with_menu(Box::new(menu)).with_menu_on_left_click(false);
+    let mut b = TrayIconBuilder::new()
+        .with_tooltip("Pomme")
+        .with_menu(Box::new(menu))
+        .with_menu_on_left_click(false);
     if let Some(i) = icon {
         b = b.with_icon(i);
     }
@@ -159,7 +179,11 @@ fn data_dir() -> std::path::PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| ".".into())
-        .join(if std::env::var_os("POMME_TEST").is_some() { "PommeTest" } else { "Pomme" })
+        .join(if std::env::var_os("POMME_TEST").is_some() {
+            "PommeTest"
+        } else {
+            "Pomme"
+        })
 }
 
 fn main() {
@@ -188,7 +212,15 @@ fn main() {
         let file = args.get(i + 1).cloned().unwrap_or_default();
         let engine = Engine::start(|e| {
             test_log(&match e {
-                AudioEvent::Loaded { duration, rate, bits, channels, codec } => format!("chargé {codec} {rate} Hz {bits} bits {channels} canaux, {duration:.2} s"),
+                AudioEvent::Loaded {
+                    duration,
+                    rate,
+                    bits,
+                    channels,
+                    codec,
+                } => format!(
+                    "chargé {codec} {rate} Hz {bits} bits {channels} canaux, {duration:.2} s"
+                ),
                 AudioEvent::Position(p) => format!("position {p:.2}"),
                 AudioEvent::Playing(p) => format!("lecture {p}"),
                 AudioEvent::Ended => "fin".into(),
@@ -197,12 +229,30 @@ fn main() {
             })
         });
         engine.send(AudioCmd::Volume(0.0));
-        engine.send(AudioCmd::Eq(audio::EqSettings { enabled: true, preamp: -3.0, gains: [6.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 4.0, 6.0] }));
-        engine.send(AudioCmd::Load { path: file, start: 0.0, play: true, gain: 0.0 });
+        engine.send(AudioCmd::Eq(audio::EqSettings {
+            enabled: true,
+            preamp: -3.0,
+            gains: [6.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 4.0, 6.0],
+        }));
+        engine.send(AudioCmd::Load {
+            path: file,
+            start: 0.0,
+            play: true,
+            gain: 0.0,
+        });
         std::thread::sleep(std::time::Duration::from_secs(4));
-        let mut lib = Library { folders: vec![std::env::var("SystemRoot").unwrap_or_default() + "\\Media"], ..Default::default() };
+        let mut lib = Library {
+            folders: vec![std::env::var("SystemRoot").unwrap_or_default() + "\\Media"],
+            ..Default::default()
+        };
         lib.scan(&|_| {});
-        test_log(&format!("analyse : {} fichiers, ex. {:?}", lib.tracks.len(), lib.tracks.first().map(|t| (&t.title, &t.format, t.duration))));
+        test_log(&format!(
+            "analyse : {} fichiers, ex. {:?}",
+            lib.tracks.len(),
+            lib.tracks
+                .first()
+                .map(|t| (&t.title, &t.format, t.duration))
+        ));
         return;
     }
     if !single_instance() {
@@ -462,7 +512,11 @@ fn main() {
 /// Journal de test (POMME_TEST) : %TEMP%\pomme_test.log
 fn test_log(msg: &str) {
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("pomme_test.log")) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::env::temp_dir().join("pomme_test.log"))
+    {
         let _ = writeln!(f, "{msg}");
     }
 }
@@ -472,10 +526,18 @@ fn test_log(msg: &str) {
 /// web (et non CSS) : mise en page et coordonnées de la souris restent justes.
 fn auto_zoom(window: &tao::window::Window, webview: &wry::WebView) {
     static ZOOM: Mutex<f64> = Mutex::new(1.0);
-    let Some(m) = window.current_monitor() else { return };
+    let Some(m) = window.current_monitor() else {
+        return;
+    };
     let s = m.size().to_logical::<f64>(m.scale_factor());
     let short = s.width.min(s.height);
-    let z = if short >= 2000.0 { 1.4 } else if short >= 1400.0 { 1.15 } else { 1.0 };
+    let z = if short >= 2000.0 {
+        1.4
+    } else if short >= 1400.0 {
+        1.15
+    } else {
+        1.0
+    };
     let mut cur = ZOOM.lock().unwrap();
     if (*cur - z).abs() > 0.001 {
         *cur = z;
@@ -517,7 +579,11 @@ fn mini(window: &tao::window::Window, on: bool) {
 
 /// Fichiers glissés : les dossiers rejoignent la bibliothèque, les morceaux
 /// sont lus tout de suite sans être ajoutés.
-fn dropped(paths: Vec<std::path::PathBuf>, library: &Arc<Mutex<Library>>, proxy: &EventLoopProxy<UserEvent>) {
+fn dropped(
+    paths: Vec<std::path::PathBuf>,
+    library: &Arc<Mutex<Library>>,
+    proxy: &EventLoopProxy<UserEvent>,
+) {
     let mut ids = Vec::new();
     let mut new_folder = false;
     {
@@ -537,8 +603,15 @@ fn dropped(paths: Vec<std::path::PathBuf>, library: &Arc<Mutex<Library>>, proxy:
             }
         }
         if !ids.is_empty() {
-            let extra: Vec<&library::LocalTrack> = l.extra.iter().chain(l.tracks.iter()).filter(|t| ids.contains(&t.id)).collect();
-            let _ = proxy.send_event(UserEvent::ToUi(json!({ "type": "dropped", "ids": ids, "tracks": extra })));
+            let extra: Vec<&library::LocalTrack> = l
+                .extra
+                .iter()
+                .chain(l.tracks.iter())
+                .filter(|t| ids.contains(&t.id))
+                .collect();
+            let _ = proxy.send_event(UserEvent::ToUi(
+                json!({ "type": "dropped", "ids": ids, "tracks": extra }),
+            ));
         }
     }
     if new_folder {
@@ -548,7 +621,13 @@ fn dropped(paths: Vec<std::path::PathBuf>, library: &Arc<Mutex<Library>>, proxy:
 
 fn audio_event_json(e: AudioEvent) -> Value {
     match e {
-        AudioEvent::Loaded { duration, rate, bits, channels, codec } => {
+        AudioEvent::Loaded {
+            duration,
+            rate,
+            bits,
+            channels,
+            codec,
+        } => {
             json!({ "type": "local.loaded", "duration": duration, "rate": rate, "bits": bits, "channels": channels, "codec": codec })
         }
         AudioEvent::Position(p) => json!({ "type": "local.position", "position": p }),
@@ -600,25 +679,39 @@ struct Coordination {
     /// lots de la surveillance reçus pendant une analyse : rejoués ensuite
     parked: Vec<std::path::PathBuf>,
 }
-static COORD: Mutex<Coordination> = Mutex::new(Coordination { scans: 0, parked: Vec::new() });
-static CHANGES_TX: std::sync::OnceLock<std::sync::mpsc::Sender<Vec<std::path::PathBuf>>> = std::sync::OnceLock::new();
+static COORD: Mutex<Coordination> = Mutex::new(Coordination {
+    scans: 0,
+    parked: Vec::new(),
+});
+static CHANGES_TX: std::sync::OnceLock<std::sync::mpsc::Sender<Vec<std::path::PathBuf>>> =
+    std::sync::OnceLock::new();
 
 /// Surveillance : les lots sont traités un par un, dans l'ordre, par un seul fil.
-fn library_changed(paths: Vec<std::path::PathBuf>, library: &Arc<Mutex<Library>>, proxy: &EventLoopProxy<UserEvent>) {
+fn library_changed(
+    paths: Vec<std::path::PathBuf>,
+    library: &Arc<Mutex<Library>>,
+    proxy: &EventLoopProxy<UserEvent>,
+) {
     let tx = CHANGES_TX.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::channel::<Vec<std::path::PathBuf>>();
         let (lib, p) = (library.clone(), proxy.clone());
-        let _ = std::thread::Builder::new().name("pomme-changes".into()).spawn(move || {
-            for paths in rx {
-                process_changes(paths, &lib, &p);
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name("pomme-changes".into())
+            .spawn(move || {
+                for paths in rx {
+                    process_changes(paths, &lib, &p);
+                }
+            });
         tx
     });
     let _ = tx.send(paths);
 }
 
-fn process_changes(paths: Vec<std::path::PathBuf>, lib: &Arc<Mutex<Library>>, p: &EventLoopProxy<UserEvent>) {
+fn process_changes(
+    paths: Vec<std::path::PathBuf>,
+    lib: &Arc<Mutex<Library>>,
+    p: &EventLoopProxy<UserEvent>,
+) {
     // le verrou de coordination reste tenu pendant le traitement : une analyse ne démarre pas entre-temps
     let mut coord = COORD.lock().unwrap_or_else(|e| e.into_inner());
     if coord.scans > 0 {
@@ -653,7 +746,9 @@ fn scan(library: &Arc<Mutex<Library>>, proxy: &EventLoopProxy<UserEvent>) {
             }
         };
         let progress = |n: usize| {
-            let _ = p.send_event(UserEvent::ToUi(json!({ "type": "scanProgress", "count": n })));
+            let _ = p.send_event(UserEvent::ToUi(
+                json!({ "type": "scanProgress", "count": n }),
+            ));
         };
         l.scan(&progress);
         let mut g = lock_lib(&lib);
@@ -661,7 +756,11 @@ fn scan(library: &Arc<Mutex<Library>>, proxy: &EventLoopProxy<UserEvent>) {
         l.folders = g.folders.clone();
         let folders = l.folders.clone();
         watch::set(&folders);
-        l.tracks.retain(|t| folders.iter().any(|f| std::path::Path::new(&t.path).starts_with(f)));
+        l.tracks.retain(|t| {
+            folders
+                .iter()
+                .any(|f| std::path::Path::new(&t.path).starts_with(f))
+        });
         l.extra = std::mem::take(&mut g.extra);
         l.save();
         send_library(&l, &p);
@@ -671,7 +770,11 @@ fn scan(library: &Arc<Mutex<Library>>, proxy: &EventLoopProxy<UserEvent>) {
         let parked = {
             let mut c = COORD.lock().unwrap_or_else(|e| e.into_inner());
             c.scans = c.scans.saturating_sub(1);
-            if c.scans == 0 { std::mem::take(&mut c.parked) } else { Vec::new() }
+            if c.scans == 0 {
+                std::mem::take(&mut c.parked)
+            } else {
+                Vec::new()
+            }
         };
         if !parked.is_empty() {
             library_changed(parked, &lib, &p);
@@ -700,7 +803,10 @@ fn handle(
             }
         }
         "local.addFolder" => {
-            if let Some(dir) = glass::pick_folder(window.hwnd() as isize, langue::tr("Choisir un dossier de musique")) {
+            if let Some(dir) = glass::pick_folder(
+                window.hwnd() as isize,
+                langue::tr("Choisir un dossier de musique"),
+            ) {
                 {
                     let mut l = lock_lib(&library);
                     if !l.folders.contains(&dir) {
@@ -716,7 +822,11 @@ fn handle(
             l.folders.retain(|d| *d != dir);
             // comparaison par dossiers entiers : retirer « Musique » garde « Musique 2 »
             let remaining = l.folders.clone();
-            l.tracks.retain(|t| remaining.iter().any(|f| std::path::Path::new(&t.path).starts_with(f)));
+            l.tracks.retain(|t| {
+                remaining
+                    .iter()
+                    .any(|f| std::path::Path::new(&t.path).starts_with(f))
+            });
             l.offline.retain(|f| remaining.contains(f));
             watch::set(&remaining);
             l.save();
@@ -724,25 +834,40 @@ fn handle(
         }
         "local.rescan" => scan(library, proxy),
         "audio.load" => {
-            let found = lock_lib(&library).find(&s("id")).map(|t| (t.path.clone(), t.gain));
+            let found = lock_lib(&library)
+                .find(&s("id"))
+                .map(|t| (t.path.clone(), t.gain));
             match found {
                 Some((path, gain)) => engine.send(AudioCmd::Load {
                     path,
                     start: f("start"),
                     play: v["play"].as_bool().unwrap_or(true),
-                    gain: if v["normalize"].as_bool().unwrap_or(false) { gain } else { 0.0 },
+                    gain: if v["normalize"].as_bool().unwrap_or(false) {
+                        gain
+                    } else {
+                        0.0
+                    },
                 }),
                 None => {
-                    let _ = proxy.send_event(UserEvent::ToUi(json!({ "type": "local.error", "message": "Fichier introuvable" })));
+                    let _ = proxy.send_event(UserEvent::ToUi(
+                        json!({ "type": "local.error", "message": "Fichier introuvable" }),
+                    ));
                 }
             }
         }
         "audio.fade" => engine.send(AudioCmd::Crossfade(f("secs") as f32)),
         "audio.preload" => {
             // le morceau qui suivra : seul un fichier de la bibliothèque est préchargé
-            let next = lock_lib(library)
-                .find(&s("id"))
-                .map(|t| (t.path.clone(), if v["normalize"].as_bool().unwrap_or(false) { t.gain } else { 0.0 }));
+            let next = lock_lib(library).find(&s("id")).map(|t| {
+                (
+                    t.path.clone(),
+                    if v["normalize"].as_bool().unwrap_or(false) {
+                        t.gain
+                    } else {
+                        0.0
+                    },
+                )
+            });
             engine.send(AudioCmd::Preload(next));
         }
         "update.check" => update::check(v["manual"].as_bool().unwrap_or(false)),
@@ -751,7 +876,9 @@ fn handle(
         "network.start" => network_audio::start(s("id")),
         "network.stop" => network_audio::stop(),
         "audio.devices" => {
-            let _ = proxy.send_event(UserEvent::ToUi(json!({ "type": "devices", "list": audio::devices() })));
+            let _ = proxy.send_event(UserEvent::ToUi(
+                json!({ "type": "devices", "list": audio::devices() }),
+            ));
         }
         "audio.device" => engine.send(AudioCmd::Device(Some(s("name")).filter(|n| !n.is_empty()))),
         "audio.labels" => assets::allow_device_labels(),
@@ -773,13 +900,17 @@ fn handle(
                 artist: s("artist"),
                 album: s("album"),
                 duration: f("duration"),
-                local_path: lock_lib(&library).find(&s("localId")).map(|t| t.path.clone()),
+                local_path: lock_lib(&library)
+                    .find(&s("localId"))
+                    .map(|t| t.path.clone()),
                 key: s("key"),
             };
             let p = proxy.clone();
             std::thread::spawn(move || {
                 let r = net::lyrics(&req);
-                let _ = p.send_event(UserEvent::ToUi(json!({ "type": "lyrics", "key": req.key, "lyrics": r })));
+                let _ = p.send_event(UserEvent::ToUi(
+                    json!({ "type": "lyrics", "key": req.key, "lyrics": r }),
+                ));
             });
         }
         "media" => controls.update(v),

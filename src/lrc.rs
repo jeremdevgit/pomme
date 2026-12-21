@@ -13,7 +13,13 @@ pub fn decode(bytes: &[u8]) -> String {
     let utf16 = |b: &[u8], le: bool| {
         let units: Vec<u16> = b
             .chunks_exact(2)
-            .map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) })
+            .map(|c| {
+                if le {
+                    u16::from_le_bytes([c[0], c[1]])
+                } else {
+                    u16::from_be_bytes([c[0], c[1]])
+                }
+            })
             .collect();
         String::from_utf16_lossy(&units)
     };
@@ -47,7 +53,10 @@ pub fn from_sync_ms(content: &[(u32, String)]) -> String {
             _ => lines.push((*t, text)),
         }
     }
-    lines.iter().map(|(t, s)| format!("{}{}\n", stamp(*t), s.trim())).collect()
+    lines
+        .iter()
+        .map(|(t, s)| format!("{}{}\n", stamp(*t), s.trim()))
+        .collect()
 }
 
 #[cfg(test)]
@@ -61,7 +70,10 @@ mod tests {
 
     #[test]
     fn decode_sans_bom_et_unicode() {
-        assert_eq!(decode("[00:01.00]été 日本語 🎵".as_bytes()), "[00:01.00]été 日本語 🎵");
+        assert_eq!(
+            decode("[00:01.00]été 日本語 🎵".as_bytes()),
+            "[00:01.00]été 日本語 🎵"
+        );
     }
 
     #[test]
@@ -92,17 +104,35 @@ mod tests {
 
     #[test]
     fn sylt_vers_lrc_trie_et_nettoye() {
-        let c = vec![(5000, "\ndeux ".to_string()), (1500, "un".to_string()), (9000, "\n".to_string())];
-        assert_eq!(from_sync_ms(&c), "[00:01.50]un\n[00:05.00]deux\n[00:09.00]\n");
+        let c = vec![
+            (5000, "\ndeux ".to_string()),
+            (1500, "un".to_string()),
+            (9000, "\n".to_string()),
+        ];
+        assert_eq!(
+            from_sync_ms(&c),
+            "[00:01.50]un\n[00:05.00]deux\n[00:09.00]\n"
+        );
         assert_eq!(from_sync_ms(&[]), "");
     }
 
     #[test]
     fn sylt_syllabique_regroupe_en_lignes() {
-        let c: Vec<(u32, String)> = [(1000, "Ha"), (1300, "ppy "), (1600, "birth"), (1900, "day"), (3000, "\nTo "), (3400, "you"), (5000, "\r\nEnd")]
-            .iter()
-            .map(|(t, s)| (*t, s.to_string()))
-            .collect();
-        assert_eq!(from_sync_ms(&c), "[00:01.00]Happy birthday\n[00:03.00]To you\n[00:05.00]End\n");
+        let c: Vec<(u32, String)> = [
+            (1000, "Ha"),
+            (1300, "ppy "),
+            (1600, "birth"),
+            (1900, "day"),
+            (3000, "\nTo "),
+            (3400, "you"),
+            (5000, "\r\nEnd"),
+        ]
+        .iter()
+        .map(|(t, s)| (*t, s.to_string()))
+        .collect();
+        assert_eq!(
+            from_sync_ms(&c),
+            "[00:01.00]Happy birthday\n[00:03.00]To you\n[00:05.00]End\n"
+        );
     }
 }
