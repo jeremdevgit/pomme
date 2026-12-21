@@ -21,7 +21,9 @@ pub struct Presence {
 impl Presence {
     pub fn new(on: bool, client_id: String) -> Presence {
         let (tx, rx) = channel();
-        let _ = std::thread::Builder::new().name("discord".into()).spawn(move || run(rx, on && !client_id.is_empty(), client_id));
+        let _ = std::thread::Builder::new()
+            .name("discord".into())
+            .spawn(move || run(rx, on && !client_id.is_empty(), client_id));
         Presence { tx }
     }
 
@@ -31,7 +33,9 @@ impl Presence {
     }
 
     pub fn configure(&self, on: bool, client_id: String) {
-        let _ = self.tx.send(Msg::Config(on && !client_id.is_empty(), client_id));
+        let _ = self
+            .tx
+            .send(Msg::Config(on && !client_id.is_empty(), client_id));
     }
 }
 
@@ -40,7 +44,11 @@ struct Conn(File);
 impl Conn {
     fn open(client_id: &str) -> Option<Conn> {
         (0..10).find_map(|i| {
-            let f = OpenOptions::new().read(true).write(true).open(format!(r"\\?\pipe\discord-ipc-{i}")).ok()?;
+            let f = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(format!(r"\\?\pipe\discord-ipc-{i}"))
+                .ok()?;
             let mut c = Conn(f);
             c.send(0, &json!({ "v": 1, "client_id": client_id })).ok()?;
             (c.recv()?["evt"] == "READY").then_some(c)
@@ -70,7 +78,10 @@ impl Conn {
 
     /// `activity` nul : efface le statut.
     fn set(&mut self, activity: &Value) -> bool {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
         let msg = json!({ "cmd": "SET_ACTIVITY", "args": { "pid": std::process::id(), "activity": activity }, "nonce": nonce.to_string() });
         self.send(1, &msg).is_ok() && self.recv().is_some()
     }
@@ -79,7 +90,11 @@ impl Conn {
 /// Discord exige 2 à 128 caractères par champ.
 fn field(s: &str) -> String {
     let s: String = s.trim().chars().take(128).collect();
-    if s.chars().count() < 2 { format!("{s}\u{2800}") } else { s }
+    if s.chars().count() < 2 {
+        format!("{s}\u{2800}")
+    } else {
+        s
+    }
 }
 
 fn activity(v: &Value) -> Value {
@@ -87,11 +102,17 @@ fn activity(v: &Value) -> Value {
     if !v["playing"].as_bool().unwrap_or(false) || title.is_empty() {
         return Value::Null;
     }
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
     let pos = (v["position"].as_f64().unwrap_or(0.0).max(0.0) * 1000.0) as i64;
     let dur = (v["duration"].as_f64().unwrap_or(0.0).max(0.0) * 1000.0) as i64;
     // pochette Apple (URL publique) ; les fichiers locaux montrent l'icône « pomme » de l'application Discord
-    let art = v["art"].as_str().filter(|a| a.starts_with("https://") && a.len() < 256).map(|a| a.replace("bb.webp", "bb.jpg"));
+    let art = v["art"]
+        .as_str()
+        .filter(|a| a.starts_with("https://") && a.len() < 256)
+        .map(|a| a.replace("bb.webp", "bb.jpg"));
     let mut assets = match art {
         // pochette en grand, petit logo Pomme dans le coin
         Some(url) => json!({ "large_image": url, "small_image": "pomme", "small_text": "Pomme" }),
@@ -99,7 +120,8 @@ fn activity(v: &Value) -> Value {
     };
     if let Some(album) = v["album"].as_str().filter(|a| !a.trim().is_empty()) {
         assets["large_text"] = field(album).into();
-    }    let artist = v["artist"].as_str().filter(|s| !s.trim().is_empty());
+    }
+    let artist = v["artist"].as_str().filter(|s| !s.trim().is_empty());
     let album = v["album"].as_str().filter(|s| !s.trim().is_empty());
     // le statut affiche « Écoute <titre · artiste> » au lieu du nom de l'application
     let line = match artist {
@@ -123,7 +145,10 @@ fn activity(v: &Value) -> Value {
 /// Identité d'un statut, sans la dérive de quelques millisecondes de la position.
 fn key(a: &Value) -> String {
     let start = a["timestamps"]["start"].as_i64().unwrap_or(0) / 2000;
-    format!("{}\u{1}{}\u{1}{}\u{1}{}", a["details"], a["state"], a["assets"]["large_image"], start)
+    format!(
+        "{}\u{1}{}\u{1}{}\u{1}{}",
+        a["details"], a["state"], a["assets"]["large_image"], start
+    )
 }
 
 fn run(rx: Receiver<Msg>, mut on: bool, mut client_id: String) {
@@ -161,8 +186,16 @@ fn run(rx: Receiver<Msg>, mut on: bool, mut client_id: String) {
             }
         }
 
-        let want = if on && !client_id.is_empty() { activity(&track) } else { Value::Null };
-        let k = if want.is_null() { String::new() } else { key(&want) };
+        let want = if on && !client_id.is_empty() {
+            activity(&track)
+        } else {
+            Value::Null
+        };
+        let k = if want.is_null() {
+            String::new()
+        } else {
+            key(&want)
+        };
         if sent.as_deref() == Some(k.as_str()) {
             continue;
         }

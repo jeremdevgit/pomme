@@ -9,7 +9,10 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rubato::audioadapter_buffers::direct::SequentialSliceOfVecs;
 use rubato::audioadapter_buffers::owned::InterleavedOwned;
-use rubato::{Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters, SincInterpolationType, WindowFunction};
+use rubato::{
+    Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters, SincInterpolationType,
+    WindowFunction,
+};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -24,7 +27,9 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::Time;
 
 /// Fréquences centrales de l'égaliseur (Hz).
-pub const EQ_FREQS: [f32; 10] = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
+pub const EQ_FREQS: [f32; 10] = [
+    31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
+];
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -36,7 +41,12 @@ pub struct EqSettings {
 
 pub enum Cmd {
     /// gain : correction ReplayGain en dB (0 si désactivée)
-    Load { path: String, start: f64, play: bool, gain: f32 },
+    Load {
+        path: String,
+        start: f64,
+        play: bool,
+        gain: f32,
+    },
     /// sortie audio choisie (None = celle de Windows)
     Device(Option<String>),
     Play,
@@ -53,7 +63,13 @@ pub enum Cmd {
 
 /// Événements renvoyés à l'interface.
 pub enum AudioEvent {
-    Loaded { duration: f64, rate: u32, bits: u32, channels: u32, codec: String },
+    Loaded {
+        duration: f64,
+        rate: u32,
+        bits: u32,
+        channels: u32,
+        codec: String,
+    },
     Position(f64),
     Playing(bool),
     Ended,
@@ -163,7 +179,11 @@ impl Eq {
                     x = y;
                 }
                 // limiteur doux : un gain positif ne doit pas faire saturer
-                *s = if x.abs() > 0.95 { x.signum() * (0.95 + (x.abs() - 0.95).tanh() * 0.05) } else { x };
+                *s = if x.abs() > 0.95 {
+                    x.signum() * (0.95 + (x.abs() - 0.95).tanh() * 0.05)
+                } else {
+                    x
+                };
             }
         }
     }
@@ -193,15 +213,29 @@ fn open(path: &str, out_rate: u32, eq: &EqSettings) -> Result<(Track, AudioEvent
     let file = std::fs::File::open(path).map_err(|e| format!("Fichier illisible : {e}"))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
-    if let Some(ext) = std::path::Path::new(path).extension().and_then(|e| e.to_str()) {
+    if let Some(ext) = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+    {
         hint.with_extension(ext);
     }
     // le gapless (retrait du début et de la fin ajoutés par l'encodeur) est géré par Symphonia
     let format = symphonia::default::get_probe()
-        .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
+        .probe(
+            &hint,
+            mss,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
         .map_err(|e| format!("Format non pris en charge : {e}"))?;
-    let track = format.default_track(TrackType::Audio).ok_or("Aucune piste audio")?;
-    let p = track.codec_params.as_ref().and_then(|c| c.audio()).ok_or("Aucune piste audio")?;
+    let track = format
+        .default_track(TrackType::Audio)
+        .ok_or("Aucune piste audio")?;
+    let p = track
+        .codec_params
+        .as_ref()
+        .and_then(|c| c.audio())
+        .ok_or("Aucune piste audio")?;
     let rate = p.sample_rate.unwrap_or(44100);
     let duration = match (track.num_frames, track.time_base, track.duration) {
         (_, Some(tb), Some(d)) => tb.calc_duration(d).map(|t| t.as_secs_f64()).unwrap_or(0.0),
@@ -251,7 +285,15 @@ fn make_resampler(from: u32, to: u32) -> Async<f32> {
         oversampling_factor: 128,
         window: WindowFunction::BlackmanHarris2,
     };
-    Async::<f32>::new_sinc(to as f64 / from as f64, 1.0, &params, 1024, OUT_CH_STEREO, FixedAsync::Input).expect("rééchantillonneur")
+    Async::<f32>::new_sinc(
+        to as f64 / from as f64,
+        1.0,
+        &params,
+        1024,
+        OUT_CH_STEREO,
+        FixedAsync::Input,
+    )
+    .expect("rééchantillonneur")
 }
 
 /// Rééchantillonne un bloc stéréo planaire ; renvoie des trames entrelacées.
@@ -261,7 +303,9 @@ fn resample(rs: &mut Async<f32>, chunk: &[Vec<f32>], partial: bool) -> Option<Ve
     let input = SequentialSliceOfVecs::new(chunk, OUT_CH_STEREO, frames).ok()?;
     let mut out = InterleavedOwned::new(0.0f32, OUT_CH_STEREO, rs.output_frames_max());
     let indexing = partial.then(|| Indexing::new().partial_len(frames));
-    let (_, written) = rs.process_into_buffer(&input, &mut out, indexing.as_ref()).ok()?;
+    let (_, written) = rs
+        .process_into_buffer(&input, &mut out, indexing.as_ref())
+        .ok()?;
     let mut data = out.take_data();
     data.truncate(written * OUT_CH_STEREO);
     Some(data)
@@ -335,7 +379,11 @@ impl Track {
             if self.pending[0].len() < need {
                 break;
             }
-            let chunk: Vec<Vec<f32>> = self.pending.iter_mut().map(|c| c.drain(..need).collect()).collect();
+            let chunk: Vec<Vec<f32>> = self
+                .pending
+                .iter_mut()
+                .map(|c| c.drain(..need).collect())
+                .collect();
             if let Some(r) = resample(rs, &chunk, false) {
                 out.extend_from_slice(&r);
             }
@@ -430,20 +478,37 @@ fn lin(db: f32) -> f32 {
 pub fn devices() -> Vec<String> {
     let host = cpal::default_host();
     host.output_devices()
-        .map(|it| it.filter_map(|d| d.description().ok().map(|d| d.name().to_string())).collect())
+        .map(|it| {
+            it.filter_map(|d| d.description().ok().map(|d| d.name().to_string()))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 fn default_name() -> Option<String> {
-    cpal::default_host().default_output_device().and_then(|d| d.description().ok().map(|d| d.name().to_string()))
+    cpal::default_host()
+        .default_output_device()
+        .and_then(|d| d.description().ok().map(|d| d.name().to_string()))
 }
 
 /// Ouvre la sortie ; renvoie aussi le nom du périphérique réellement utilisé.
-fn open_output(shared: Arc<Shared>, wanted: &Option<String>) -> Result<(cpal::Stream, u32, String), String> {
+fn open_output(
+    shared: Arc<Shared>,
+    wanted: &Option<String>,
+) -> Result<(cpal::Stream, u32, String), String> {
     let host = cpal::default_host();
-    let chosen = wanted.as_ref().and_then(|w| host.output_devices().ok()?.find(|d| d.description().ok().is_some_and(|d| d.name() == w.as_str())));
-    let device = chosen.or_else(|| host.default_output_device()).ok_or("Aucune sortie audio")?;
-    let name = device.description().map(|d| d.name().to_string()).unwrap_or_default();
+    let chosen = wanted.as_ref().and_then(|w| {
+        host.output_devices()
+            .ok()?
+            .find(|d| d.description().ok().is_some_and(|d| d.name() == w.as_str()))
+    });
+    let device = chosen
+        .or_else(|| host.default_output_device())
+        .ok_or("Aucune sortie audio")?;
+    let name = device
+        .description()
+        .map(|d| d.name().to_string())
+        .unwrap_or_default();
     let supported = device.default_output_config().map_err(|e| e.to_string())?;
     let fmt = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
@@ -463,7 +528,9 @@ fn open_output(shared: Arc<Shared>, wanted: &Option<String>) -> Result<(cpal::St
             config,
             move |out: &mut [i16], _| {
                 let n = out.len();
-                write_out(&sh, out_ch, n, |i, v| out[i] = (v.clamp(-1.0, 1.0) * 32767.0) as i16)
+                write_out(&sh, out_ch, n, |i, v| {
+                    out[i] = (v.clamp(-1.0, 1.0) * 32767.0) as i16
+                })
             },
             err,
             None,
@@ -490,7 +557,10 @@ fn write_out(sh: &Shared, out_ch: usize, len: usize, mut put: impl FnMut(usize, 
             (0.0, 0.0)
         } else {
             played += 1;
-            (buf.pop_front().unwrap_or(0.0), buf.pop_front().unwrap_or(0.0))
+            (
+                buf.pop_front().unwrap_or(0.0),
+                buf.pop_front().unwrap_or(0.0),
+            )
         };
         for c in 0..out_ch {
             let v = match (out_ch, c) {
@@ -512,11 +582,21 @@ type Output = Option<(cpal::Stream, u32, String)>;
 
 /// Nouvelle sortie (choix de l'utilisateur, sortie perdue) : le morceau en
 /// cours reprend au même endroit.
-fn switch_output(shared: &Arc<Shared>, device: &Option<String>, eq: &EqSettings, current: &Option<String>, output: &mut Output, track: &mut Option<Track>, base: &mut f64) {
+fn switch_output(
+    shared: &Arc<Shared>,
+    device: &Option<String>,
+    eq: &EqSettings,
+    current: &Option<String>,
+    output: &mut Output,
+    track: &mut Option<Track>,
+    base: &mut f64,
+) {
     let rate = output.as_ref().map(|o| o.1).unwrap_or(48000);
     let pos = *base + shared.played.load(Ordering::Relaxed) as f64 / rate as f64;
     *output = None;
-    let Ok(o) = open_output(shared.clone(), device) else { return };
+    let Ok(o) = open_output(shared.clone(), device) else {
+        return;
+    };
     let r = o.1;
     *output = Some(o);
     shared.buf.lock().unwrap().clear();
@@ -567,12 +647,20 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
 
         match rx.recv_timeout(timeout) {
             Ok(cmd) => match cmd {
-                Cmd::Load { path, start, play, gain } => {
+                Cmd::Load {
+                    path,
+                    start,
+                    play,
+                    gain,
+                } => {
                     fade = None;
                     preload = None;
                     current = Some(path.clone());
                     // sortie perdue, ou sortie par défaut de Windows changée depuis le dernier morceau
-                    let moved = device.is_none() && output.as_ref().is_some_and(|o| default_name().is_some_and(|n| n != o.2));
+                    let moved = device.is_none()
+                        && output
+                            .as_ref()
+                            .is_some_and(|o| default_name().is_some_and(|n| n != o.2));
                     if moved || shared.lost.load(Ordering::Relaxed) {
                         output = None;
                     }
@@ -588,8 +676,10 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
                     let rate = output.as_ref().unwrap().1;
                     shared.buf.lock().unwrap().clear();
                     shared.played.store(0, Ordering::Relaxed);
-                    let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| open(&path, rate, &eq)))
-                        .unwrap_or_else(|_| Err("Fichier audio endommagé".into()));
+                    let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        open(&path, rate, &eq)
+                    }))
+                    .unwrap_or_else(|_| Err("Fichier audio endommagé".into()));
                     match opened {
                         Ok((mut t, info)) => {
                             t.gain = lin(gain);
@@ -645,7 +735,15 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
                     device = d;
                     if output.is_some() {
                         fade = None;
-                        switch_output(&shared, &device, &eq, &current, &mut output, &mut track, &mut base);
+                        switch_output(
+                            &shared,
+                            &device,
+                            &eq,
+                            &current,
+                            &mut output,
+                            &mut track,
+                            &mut base,
+                        );
                     }
                 }
                 Cmd::Eq(s) => {
@@ -667,7 +765,15 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
         // casque débranché, carte son désactivée : la lecture continue sur la sortie disponible
         if output.is_some() && shared.lost.load(Ordering::Relaxed) {
             fade = None;
-            switch_output(&shared, &device, &eq, &current, &mut output, &mut track, &mut base);
+            switch_output(
+                &shared,
+                &device,
+                &eq,
+                &current,
+                &mut output,
+                &mut track,
+                &mut base,
+            );
             if output.is_none() {
                 shared.paused.store(true, Ordering::Relaxed);
                 events(AudioEvent::Playing(false));
@@ -684,10 +790,22 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
                     if let (Some(t), Some((path, g))) = (track.as_ref(), preload.as_ref()) {
                         let n = crate::fade::effective_frames(fade_secs, rate, t.duration_frames);
                         if n > 0 && t.out_frames >= crate::fade::start_frame(t.duration_frames, n) {
-                            let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| open(path, rate, &eq))).ok().and_then(|r| r.ok());
+                            let opened =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    open(path, rate, &eq)
+                                }))
+                                .ok()
+                                .and_then(|r| r.ok());
                             if let Some((mut next, info)) = opened {
                                 next.gain = *g;
-                                fade = Some(Fade { next, path: path.clone(), info, total: n, done: 0, queue: Vec::new() });
+                                fade = Some(Fade {
+                                    next,
+                                    path: path.clone(),
+                                    info,
+                                    total: n,
+                                    done: 0,
+                                    queue: Vec::new(),
+                                });
                             }
                             // essayé une seule fois : un fichier illisible ne bloque pas la lecture
                             preload = None;
@@ -696,11 +814,12 @@ fn run(rx: Receiver<Cmd>, events: impl Fn(AudioEvent)) {
                 }
                 let Some(t) = track.as_mut() else { break };
                 // un fichier corrompu ne doit jamais faire tomber l'application
-                let chunk = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| t.next())).unwrap_or_else(|_| {
-                    t.done = true;
-                    events(AudioEvent::Error("Fichier audio endommagé".into()));
-                    None
-                });
+                let chunk = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| t.next()))
+                    .unwrap_or_else(|_| {
+                        t.done = true;
+                        events(AudioEvent::Error("Fichier audio endommagé".into()));
+                        None
+                    });
                 let (out, switch) = match fade.as_mut() {
                     Some(f) => {
                         let (out, finished) = f.step(chunk.unwrap_or_default());
@@ -766,7 +885,8 @@ mod tests {
         d.extend(b"data");
         d.extend(((frames * 4) as u32).to_le_bytes());
         for i in 0..frames {
-            let v = ((i as f64 / rate as f64 * freq * std::f64::consts::TAU).sin() * 0.5 * 32767.0) as i16;
+            let v = ((i as f64 / rate as f64 * freq * std::f64::consts::TAU).sin() * 0.5 * 32767.0)
+                as i16;
             d.extend(v.to_le_bytes());
             d.extend(v.to_le_bytes());
         }
@@ -774,7 +894,9 @@ mod tests {
     }
 
     fn open_wav(p: &std::path::Path, rate: u32) -> Track {
-        open(&p.to_string_lossy(), rate, &EqSettings::default()).unwrap().0
+        open(&p.to_string_lossy(), rate, &EqSettings::default())
+            .unwrap()
+            .0
     }
 
     fn dir(name: &str) -> std::path::PathBuf {
@@ -809,7 +931,12 @@ mod tests {
         wav(&d.join("a.wav"), rate, 4.0, 220.0);
         wav(&d.join("b.wav"), rate, 3.0, 330.0);
         let mut a = open_wav(&d.join("a.wav"), rate);
-        let (b, info) = open(&d.join("b.wav").to_string_lossy(), rate, &EqSettings::default()).unwrap();
+        let (b, info) = open(
+            &d.join("b.wav").to_string_lossy(),
+            rate,
+            &EqSettings::default(),
+        )
+        .unwrap();
         let n = crate::fade::effective_frames(2.0, rate, a.duration_frames);
         assert_eq!(n, 2 * rate as u64);
         let start = crate::fade::start_frame(a.duration_frames, n);
@@ -822,7 +949,14 @@ mod tests {
             if fade.is_none() && a.out_frames >= start {
                 let (next, info) = spare.take().unwrap();
                 fade_start_at = out.len() / 2;
-                fade = Some(Fade { next, path: "b".into(), info, total: n, done: 0, queue: Vec::new() });
+                fade = Some(Fade {
+                    next,
+                    path: "b".into(),
+                    info,
+                    total: n,
+                    done: 0,
+                    queue: Vec::new(),
+                });
             }
             let chunk = a.next();
             match fade.as_mut() {
@@ -844,9 +978,17 @@ mod tests {
         let frames = out.len() / 2;
         // durée totale = A + B - fondu (aucun trou, aucun doublon)
         let expected = 4 * rate as usize + 3 * rate as usize - n as usize;
-        assert!((frames as i64 - expected as i64).abs() < 2048, "{frames} vs {expected}");
+        assert!(
+            (frames as i64 - expected as i64).abs() < 2048,
+            "{frames} vs {expected}"
+        );
         // pas de clic : l'écart entre deux échantillons consécutifs reste celui d'un sinus doux
-        let max_jump = out.chunks(2).collect::<Vec<_>>().windows(2).map(|w| (w[1][0] - w[0][0]).abs()).fold(0.0f32, f32::max);
+        let max_jump = out
+            .chunks(2)
+            .collect::<Vec<_>>()
+            .windows(2)
+            .map(|w| (w[1][0] - w[0][0]).abs())
+            .fold(0.0f32, f32::max);
         assert!(max_jump < 0.08, "saut {max_jump}");
         // jamais de dépassement de l'échelle
         assert!(out.iter().all(|v| v.abs() <= 1.0));
@@ -859,8 +1001,18 @@ mod tests {
     fn fichier_suivant_illisible_ne_bloque_pas() {
         let d = dir("bad");
         std::fs::write(d.join("x.wav"), b"RIFF pas du tout un wav").unwrap();
-        assert!(open(&d.join("x.wav").to_string_lossy(), 44100, &EqSettings::default()).is_err());
-        assert!(open(&d.join("absent.wav").to_string_lossy(), 44100, &EqSettings::default()).is_err());
+        assert!(open(
+            &d.join("x.wav").to_string_lossy(),
+            44100,
+            &EqSettings::default()
+        )
+        .is_err());
+        assert!(open(
+            &d.join("absent.wav").to_string_lossy(),
+            44100,
+            &EqSettings::default()
+        )
+        .is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

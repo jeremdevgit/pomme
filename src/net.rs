@@ -28,7 +28,11 @@ fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .tls_config(tls())
         .timeout_global(Some(Duration::from_secs(8)))
-        .user_agent(concat!("Pomme/", env!("CARGO_PKG_VERSION"), " (lecteur de musique libre)"))
+        .user_agent(concat!(
+            "Pomme/",
+            env!("CARGO_PKG_VERSION"),
+            " (lecteur de musique libre)"
+        ))
         .build()
         .into()
 }
@@ -37,8 +41,12 @@ fn agent() -> ureq::Agent {
 /// `parseLRC` dans ui/app.js ; `[ar:…]`, `[offset:…]` ou `[2:Refrain]` ne comptent pas).
 fn is_synced(s: &str) -> bool {
     s.split('[').skip(1).any(|r| {
-        let Some((inner, _)) = r.split_once(']') else { return false };
-        let Some((min, rest)) = inner.split_once(':') else { return false };
+        let Some((inner, _)) = r.split_once(']') else {
+            return false;
+        };
+        let Some((min, rest)) = inner.split_once(':') else {
+            return false;
+        };
         let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
         let (sec, frac) = match rest.find(['.', ':']) {
             Some(i) => (&rest[..i], Some(&rest[i + 1..])),
@@ -93,22 +101,34 @@ pub fn lyrics(r: &LyricsRequest) -> Value {
     if r.duration > 0.0 {
         req = req.query("duration", format!("{}", r.duration.round() as u64));
     }
-    let found = req.call().ok().and_then(|res| res.into_body().read_to_string().ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()));
-    let found = found.filter(|v| v["syncedLyrics"].is_string() || v["plainLyrics"].is_string()).or_else(|| {
-        // recherche plus souple (titre et artiste seulement)
-        a.get("https://lrclib.net/api/search")
-            .query("track_name", &r.title)
-            .query("artist_name", &r.artist)
-            .call()
+    let found = req.call().ok().and_then(|res| {
+        res.into_body()
+            .read_to_string()
             .ok()
-            .and_then(|res| res.into_body().read_to_string().ok().and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok()))
-            .and_then(|list| {
-                list.iter()
-                    .find(|v| v["syncedLyrics"].is_string())
-                    .or(list.first())
-                    .cloned()
-            })
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
     });
+    let found = found
+        .filter(|v| v["syncedLyrics"].is_string() || v["plainLyrics"].is_string())
+        .or_else(|| {
+            // recherche plus souple (titre et artiste seulement)
+            a.get("https://lrclib.net/api/search")
+                .query("track_name", &r.title)
+                .query("artist_name", &r.artist)
+                .call()
+                .ok()
+                .and_then(|res| {
+                    res.into_body()
+                        .read_to_string()
+                        .ok()
+                        .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok())
+                })
+                .and_then(|list| {
+                    list.iter()
+                        .find(|v| v["syncedLyrics"].is_string())
+                        .or(list.first())
+                        .cloned()
+                })
+        });
     match found {
         Some(v) => json!({
             "synced": v["syncedLyrics"],

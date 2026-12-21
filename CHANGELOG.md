@@ -1,5 +1,25 @@
 # Historique des versions
 
+## 0.7.0 — 2026-12-21 — Changement de page plus rapide, fenêtre sans écran blanc, nouveaux réglages
+
+- Changement de page plus rapide : les collections Apple Music (morceaux, albums, artistes, playlists) sont gardées entières en mémoire (3 min pour la bibliothèque, 30 min pour le catalogue) ; auparavant leurs pages remplissaient le cache des réponses (150 entrées) et une grande bibliothèque était redemandée à chaque visite. Les grandes grilles d'albums et d'artistes s'affichent par lots (les 240 premières cartes tout de suite) et les cartes hors de l'écran ne sont plus mises en page ; listes locales converties une fois par bibliothèque ; indicateur de chargement seulement si la page tarde ; « Retour » rétablit la position de défilement.
+- Déplacement de la fenêtre : plus d'écran blanc. La vue n'est plus redimensionnée à chaque pixel du déplacement (wry signale déjà la nouvelle position au moteur web), le fond de la fenêtre est peint de la couleur de l'interface et le moteur web ne jette plus son image quand il croit, à tort, la fenêtre masquée.
+- Nouveaux réglages : taille de l'interface (automatique ou de 80 à 150 %), fenêtre rouverte à la même place et à la même taille (seulement si l'écran est toujours branché), mini-lecteur au premier plan ou non, réduire la fenêtre dans la zone de notification.
+- Clavier : liens de navigation, cartes, puces et interrupteurs des réglages atteignables avec Tab et activés par Entrée ou Espace ; Espace sur un bouton n'active plus aussi lecture/pause ; le focus reste sur le réglage modifié.
+- Corrections : un morceau retiré de la bibliothèque ne reste plus connu de l'interface ; ajouter un album ou un morceau à la bibliothèque rafraîchit les listes.
+- Mises à jour signées : seules les signatures minisign « préhachées » (le format de toutes les versions publiées) sont acceptées ; clé publique et format des fichiers `.sig` inchangés.
+- Dépendances : minisign-verify 0.3, lofty 0.26, cidermill-airplay 0.6, getrandom 0.4.4, rubato 5.1.1 et mises à jour mineures.
+
+### English
+
+- Faster page changes: Apple Music collections (songs, albums, artists, playlists) are kept whole in memory (3 min for the library, 30 min for the catalog); their pages used to fill the response cache (150 entries) so a large library was fetched again on every visit. Large album and artist grids render in batches (the first 240 cards right away) and off-screen cards are no longer laid out; local lists are converted once per library; the loading spinner only appears if a page is slow; "Back" restores the scroll position.
+- Moving the window: no more white screen. The view is no longer resized on every pixel of the move (wry already tells the web engine about the new position), the window background is painted in the interface color, and the web engine no longer drops its frame when it wrongly believes the window is hidden.
+- New settings: interface size (automatic or 80 to 150%), window reopened at the same place and size (only if that screen is still connected), mini player on top or not, minimize to the notification area.
+- Keyboard: navigation links, cards, chips and settings switches can be reached with Tab and activated with Enter or Space; Space on a button no longer also toggles play/pause; focus stays on the setting you changed.
+- Fixes: a song removed from the library is no longer remembered by the interface; adding an album or a song to the library refreshes the lists.
+- Signed updates: only "prehashed" minisign signatures (the format of every published release) are accepted; public key and `.sig` file format unchanged.
+- Dependencies: minisign-verify 0.3, lofty 0.26, cidermill-airplay 0.6, getrandom 0.4.4, rubato 5.1.1 and minor updates.
+
 ## 0.6.0 — 2026-12-12 — Mise à jour automatique, fondu enchaîné, file d'attente
 
 - Mise à jour automatique signée : vérification 10 s après le lancement puis toutes les 24 h (désactivable dans les réglages, bouton « Rechercher maintenant »), bandeau « Version X disponible » avec les nouveautés en texte brut, téléchargement avec progression, vérification de la signature minisign (clé publique intégrée), puis installation silencieuse et relance de Pomme en gardant bibliothèque, réglages et session. Une version non strictement plus récente, un installateur sans signature ou à signature invalide, un nom de fichier inattendu ou une taille supérieure à 200 Mo sont refusés. La signature est liée au numéro de version annoncé (un ancien installateur ne peut pas être rejoué comme nouvelle version). Si l'installation échoue, l'ancienne version est relancée et un bandeau l'explique au lancement suivant, avec un lien vers la version. Seule connexion ajoutée : GitHub.

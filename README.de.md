@@ -31,7 +31,7 @@ Apple Music und deine eigenen Audiodateien im selben Fenster, in einer App von r
 - **Deine Dateien**: FLAC, ALAC, MP3, AAC/M4A, Ogg Vorbis, WAV, AIFF, CAF, MKA … mit Covern, Alben und Künstlern; Drag & Drop; Hi-Res-Wiedergabe.
 - **Synchronisierte Songtexte** im Vollbild (Apple Music; bei lokalen Titeln zuerst eine `.lrc`-Datei neben dem Titel oder eingebettete Texte, dann LRCLIB – abschaltbar).
 - 10-Band-**Equalizer** mit Voreinstellungen, Lautstärkeausgleich, Wahl des Audioausgangs, Wiedergabequalität.
-- **Miniplayer**, Sleep-Timer, Medientasten und Windows-Steuerung, Infobereich, Autostart.
+- **Miniplayer**, Sleep-Timer, Medientasten und Windows-Steuerung, Infobereich, Autostart, einstellbare Oberflächengröße, Fenster öffnet an derselben Stelle, Tastaturbedienung.
 - Optional **Discord-Status** und **Netzwerk-Streaming** zu einem kompatiblen Empfänger im selben Netz (Windows 11).
 - **Schnelle Mediathek**: inkrementeller Scan (nur geänderte Dateien werden neu gelesen), Ordnerüberwachung, zwischengespeicherte Cover-Vorschaubilder, 50 000 Titel ohne Verzögerung; **bearbeitbare Warteschlange** (Ziehen und Ablegen, Entfernen, „als Nächstes spielen“), einstellbare **Überblendung** (0–12 s), **zuletzt gehört**, gemeinsame Suche in Apple Music und lokalen Dateien, Tastenkürzel (Taste `?`).
 

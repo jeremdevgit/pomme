@@ -31,7 +31,7 @@ Apple Music e i tuoi file audio nella stessa finestra, in un'app di circa dieci 
 - **I tuoi file**: FLAC, ALAC, MP3, AAC/M4A, Ogg Vorbis, WAV, AIFF, CAF, MKA… con copertine, album e artisti; trascina e rilascia; riproduzione ad alta risoluzione.
 - **Testi sincronizzati** a schermo intero (Apple Music; per i brani locali prima un file `.lrc` accanto al brano o i testi incorporati, poi LRCLIB — disattivabile).
 - **Equalizzatore** a 10 bande con preset, normalizzazione del volume, scelta dell'uscita audio, qualità di riproduzione.
-- **Mini player**, timer di spegnimento, tasti multimediali e controlli di Windows, area di notifica, avvio automatico.
+- **Mini player**, timer di spegnimento, tasti multimediali e controlli di Windows, area di notifica, avvio automatico, dimensione dell'interfaccia regolabile, finestra riaperta dove l'avevi lasciata, navigazione da tastiera.
 - **Stato Discord** e **streaming di rete** verso un ricevitore compatibile sulla stessa rete (Windows 11), se vuoi.
 - **Libreria veloce**: scansione incrementale (si rileggono solo i file modificati), controllo delle cartelle, miniature delle copertine in cache, 50 000 brani senza rallentamenti; **coda modificabile** (trascinamento, rimozione, «riproduci dopo»), **dissolvenza incrociata** regolabile (0–12 s), **ascoltati di recente**, ricerca unica in Apple Music e file locali, scorciatoie da tastiera (tasto `?`).
 

@@ -760,7 +760,7 @@ fn read_lrc_file(path: &Path) -> Option<String> {
 /// Paroles de l'étiquette ID3v2 d'un MP3 (lecture unique) : SYLT en millisecondes
 /// converti en LRC (de préférence le type « paroles »), sinon USLT.
 fn mp3_tag_lyrics(path: &str) -> Option<String> {
-    use lofty::config::ParseOptions;
+    use lofty::config::{ParseOptions, ParsingMode};
     use lofty::id3::v2::{Frame, SyncTextContentType, SynchronizedTextFrame, TimestampFormat};
     use lofty::mpeg::MpegFile;
     let mut file = std::fs::File::open(path).ok()?;
@@ -771,7 +771,9 @@ fn mp3_tag_lyrics(path: &str) -> Option<String> {
     for frame in tag {
         match frame {
             Frame::Binary(b) if frame.id_str() == "SYLT" => {
-                if let Ok(sylt) = SynchronizedTextFrame::parse(&b.data, b.flags()) {
+                if let Ok(sylt) =
+                    SynchronizedTextFrame::parse(&b.data, ParsingMode::BestAttempt, b.flags())
+                {
                     if sylt.timestamp_format == TimestampFormat::MS && !sylt.content.is_empty() {
                         synced.push(sylt);
                     }

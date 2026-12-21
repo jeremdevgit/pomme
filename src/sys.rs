@@ -1,4 +1,5 @@
-#![allow(dead_code)] // boîte à outils commune avec rJb : tout n'est pas utilisé ici
+#![allow(dead_code)]
+// boîte à outils commune avec rJb : tout n'est pas utilisé ici
 // SPDX-License-Identifier: GPL-3.0-or-later — Copyright (C) 2026 jeremdevgit — voir LICENSE
 //! Petites fonctions Windows partagées : registre, dossiers connus,
 //! raccourcis, boîtes de dialogue, processus.
@@ -36,7 +37,9 @@ fn from_w(p: *const u16) -> String {
 /// le dossier courant, pour qu'un exécutable déposé à côté de rJb ne puisse
 /// pas se faire passer pour lui.
 pub fn system_tool(name: &str) -> PathBuf {
-    let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\Windows"));
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("C:\\Windows"));
     root.join("System32").join(name)
 }
 
@@ -86,14 +89,25 @@ pub fn shell_open(target: &str) {
     let verb = w("open");
     let t = w(target);
     unsafe {
-        ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), t.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            t.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        );
     }
 }
 
 pub fn message(title: &str, text: &str, error: bool) {
     let t = w(title);
     let m = w(text);
-    let flags = if error { MB_OK | MB_ICONERROR } else { MB_OK | MB_ICONINFORMATION };
+    let flags = if error {
+        MB_OK | MB_ICONERROR
+    } else {
+        MB_OK | MB_ICONINFORMATION
+    };
     unsafe { MessageBoxW(std::ptr::null_mut(), m.as_ptr(), t.as_ptr(), flags) };
 }
 
@@ -103,13 +117,31 @@ pub fn reg_set_str(root: HKEY, key: &str, name: &str, value: &str) -> bool {
     let k = w(key);
     let n = w(name);
     let v = w(value);
-    unsafe { RegSetKeyValueW(root, k.as_ptr(), n.as_ptr(), REG_SZ, v.as_ptr() as _, (v.len() * 2) as u32) == 0 }
+    unsafe {
+        RegSetKeyValueW(
+            root,
+            k.as_ptr(),
+            n.as_ptr(),
+            REG_SZ,
+            v.as_ptr() as _,
+            (v.len() * 2) as u32,
+        ) == 0
+    }
 }
 
 pub fn reg_set_dword(root: HKEY, key: &str, name: &str, value: u32) -> bool {
     let k = w(key);
     let n = w(name);
-    unsafe { RegSetKeyValueW(root, k.as_ptr(), n.as_ptr(), REG_DWORD, &value as *const u32 as _, 4) == 0 }
+    unsafe {
+        RegSetKeyValueW(
+            root,
+            k.as_ptr(),
+            n.as_ptr(),
+            REG_DWORD,
+            &value as *const u32 as _,
+            4,
+        ) == 0
+    }
 }
 
 pub fn reg_get_str(root: HKEY, key: &str, name: &str) -> Option<String> {
@@ -118,7 +150,15 @@ pub fn reg_get_str(root: HKEY, key: &str, name: &str) -> Option<String> {
     let mut buf = vec![0u16; 1024];
     let mut size = (buf.len() * 2) as u32;
     let r = unsafe {
-        RegGetValueW(root, k.as_ptr(), n.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr() as _, &mut size)
+        RegGetValueW(
+            root,
+            k.as_ptr(),
+            n.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr() as _,
+            &mut size,
+        )
     };
     (r == 0).then(|| from_w(buf.as_ptr()))
 }
@@ -129,7 +169,15 @@ pub fn reg_get_dword(root: HKEY, key: &str, name: &str) -> Option<u32> {
     let mut v = 0u32;
     let mut size = 4u32;
     let r = unsafe {
-        RegGetValueW(root, k.as_ptr(), n.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut v as *mut u32 as _, &mut size)
+        RegGetValueW(
+            root,
+            k.as_ptr(),
+            n.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            &mut v as *mut u32 as _,
+            &mut size,
+        )
     };
     (r == 0).then_some(v)
 }
@@ -214,12 +262,23 @@ pub fn create_shortcut(lnk: &Path, target: &Path, args: &str, description: &str)
     unsafe {
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
         let mut link: Raw = std::ptr::null_mut();
-        if CoCreateInstance(&CLSID_SHELL_LINK, std::ptr::null_mut(), CLSCTX_INPROC_SERVER, &IID_SHELL_LINK_W, &mut link) != 0 || link.is_null() {
+        if CoCreateInstance(
+            &CLSID_SHELL_LINK,
+            std::ptr::null_mut(),
+            CLSCTX_INPROC_SERVER,
+            &IID_SHELL_LINK_W,
+            &mut link,
+        ) != 0
+            || link.is_null()
+        {
             return false;
         }
         let vt = &**(link as *mut *const ShellLinkVtbl);
         let t = w(&target.to_string_lossy());
-        let dir = w(&target.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+        let dir = w(&target
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default());
         let a = w(args);
         let d = w(description);
         (vt.set_path)(link, t.as_ptr());
@@ -284,7 +343,9 @@ pub fn pick_folder(title: &str) -> Option<PathBuf> {
 /// Boîte « Enregistrer sous » / « Ouvrir » pour un fichier JSON.
 pub fn pick_json(save: bool, default_name: &str) -> Option<PathBuf> {
     use windows_sys::Win32::UI::Controls::Dialogs::*;
-    let filter: Vec<u16> = "Configuration rJb (*.json)\0*.json\0Tous les fichiers\0*.*\0\0".encode_utf16().collect();
+    let filter: Vec<u16> = "Configuration rJb (*.json)\0*.json\0Tous les fichiers\0*.*\0\0"
+        .encode_utf16()
+        .collect();
     let ext = w("json");
     let mut buf = [0u16; 1024];
     for (i, c) in default_name.encode_utf16().take(1000).enumerate() {
@@ -299,8 +360,18 @@ pub fn pick_json(save: bool, default_name: &str) -> Option<PathBuf> {
         o.lpstrFile = buf.as_mut_ptr();
         o.nMaxFile = buf.len() as u32;
         o.lpstrDefExt = ext.as_ptr();
-        o.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | if save { OFN_OVERWRITEPROMPT } else { OFN_FILEMUSTEXIST };
-        let ok = if save { GetSaveFileNameW(&mut o) } else { GetOpenFileNameW(&mut o) };
+        o.Flags = OFN_NOCHANGEDIR
+            | OFN_PATHMUSTEXIST
+            | if save {
+                OFN_OVERWRITEPROMPT
+            } else {
+                OFN_FILEMUSTEXIST
+            };
+        let ok = if save {
+            GetSaveFileNameW(&mut o)
+        } else {
+            GetOpenFileNameW(&mut o)
+        };
         (ok != 0).then(|| PathBuf::from(from_w(buf.as_ptr())))
     }
 }
@@ -320,7 +391,11 @@ pub fn running_processes() -> Vec<String> {
         e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
         let mut ok = Process32FirstW(snap, &mut e) != 0;
         while ok {
-            let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+            let n = e
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(e.szExeFile.len());
             out.push(String::from_utf16_lossy(&e.szExeFile[..n]).to_lowercase());
             ok = Process32NextW(snap, &mut e) != 0;
         }

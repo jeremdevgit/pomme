@@ -42,17 +42,49 @@ pub fn window_icon() -> Option<tao::window::Icon> {
 fn resolve(path: &str) -> Option<(Vec<u8>, &'static str, &'static str)> {
     let no_cache = "no-cache";
     Some(match path {
-        "" | "index.html" => (INDEX.as_bytes().to_vec(), "text/html; charset=utf-8", no_cache),
-        "style.css" => (STYLE.as_bytes().to_vec(), "text/css; charset=utf-8", no_cache),
-        "app.js" => (APP.as_bytes().to_vec(), "text/javascript; charset=utf-8", no_cache),
-        "logique.js" => (LOGIQUE.as_bytes().to_vec(), "text/javascript; charset=utf-8", no_cache),
-        "langue.js" => (LANGUE.as_bytes().to_vec(), "text/javascript; charset=utf-8", no_cache),
-        "textes-chargeur.js" => (CHARGEUR.as_bytes().to_vec(), "text/javascript; charset=utf-8", no_cache),
+        "" | "index.html" => (
+            INDEX.as_bytes().to_vec(),
+            "text/html; charset=utf-8",
+            no_cache,
+        ),
+        "style.css" => (
+            STYLE.as_bytes().to_vec(),
+            "text/css; charset=utf-8",
+            no_cache,
+        ),
+        "app.js" => (
+            APP.as_bytes().to_vec(),
+            "text/javascript; charset=utf-8",
+            no_cache,
+        ),
+        "logique.js" => (
+            LOGIQUE.as_bytes().to_vec(),
+            "text/javascript; charset=utf-8",
+            no_cache,
+        ),
+        "langue.js" => (
+            LANGUE.as_bytes().to_vec(),
+            "text/javascript; charset=utf-8",
+            no_cache,
+        ),
+        "textes-chargeur.js" => (
+            CHARGEUR.as_bytes().to_vec(),
+            "text/javascript; charset=utf-8",
+            no_cache,
+        ),
         p if p.starts_with("textes/") => {
             let (_, js) = TEXTES.iter().find(|(n, _)| *n == p)?;
-            (js.as_bytes().to_vec(), "text/javascript; charset=utf-8", no_cache)
+            (
+                js.as_bytes().to_vec(),
+                "text/javascript; charset=utf-8",
+                no_cache,
+            )
         }
-        "icon.png" => (png(&icon::render_icon(128), 128), "image/png", "max-age=31536000"),
+        "icon.png" => (
+            png(&icon::render_icon(128), 128),
+            "image/png",
+            "max-age=31536000",
+        ),
         _ => return None,
     })
 }
@@ -61,7 +93,10 @@ fn resolve(path: &str) -> Option<(Vec<u8>, &'static str, &'static str)> {
 // La requête est mise en attente (deferral), un fil lit le fichier, puis la
 // réponse est donnée sur le fil de l'interface (seul autorisé à toucher WebView2).
 
-type Pending = (ICoreWebView2WebResourceRequestedEventArgs, ICoreWebView2Deferral);
+type Pending = (
+    ICoreWebView2WebResourceRequestedEventArgs,
+    ICoreWebView2Deferral,
+);
 
 thread_local! {
     static PENDING: std::cell::RefCell<std::collections::HashMap<u64, Pending>> = Default::default();
@@ -71,36 +106,39 @@ thread_local! {
 /// (numéro de requête, morceau, pochette en taille réelle ?)
 type ArtJob = (u64, Option<crate::library::LocalTrack>, bool);
 
-static ART_TX: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<ArtJob>>> = std::sync::OnceLock::new();
+static ART_TX: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<ArtJob>>> =
+    std::sync::OnceLock::new();
 
 fn art_worker() -> std::sync::mpsc::Sender<ArtJob> {
     ART_TX
         .get_or_init(|| {
             let (tx, rx) = std::sync::mpsc::channel::<ArtJob>();
-            let _ = std::thread::Builder::new().name("pomme-art".into()).spawn(move || {
-                let dir = crate::library::covers_dir();
-                let mut made = 0u32;
-                crate::library::prune_cache(&dir, crate::library::COVER_CACHE_MAX);
-                for (n, track, full) in rx {
-                    // listes et grilles : miniature en cache disque ; plein écran : pochette d'origine
-                    let art = track.and_then(|t| {
-                        std::panic::catch_unwind(|| {
-                            if full {
-                                crate::library::artwork(&t.path)
-                            } else {
-                                crate::library::thumbnail_in(&dir, &t)
-                            }
-                        })
-                        .ok()
-                        .flatten()
-                    });
-                    crate::post(crate::UserEvent::Art(n, art));
-                    made += 1;
-                    if made % 200 == 0 {
-                        crate::library::prune_cache(&dir, crate::library::COVER_CACHE_MAX);
+            let _ = std::thread::Builder::new()
+                .name("pomme-art".into())
+                .spawn(move || {
+                    let dir = crate::library::covers_dir();
+                    let mut made = 0u32;
+                    crate::library::prune_cache(&dir, crate::library::COVER_CACHE_MAX);
+                    for (n, track, full) in rx {
+                        // listes et grilles : miniature en cache disque ; plein écran : pochette d'origine
+                        let art = track.and_then(|t| {
+                            std::panic::catch_unwind(|| {
+                                if full {
+                                    crate::library::artwork(&t.path)
+                                } else {
+                                    crate::library::thumbnail_in(&dir, &t)
+                                }
+                            })
+                            .ok()
+                            .flatten()
+                        });
+                        crate::post(crate::UserEvent::Art(n, art));
+                        made += 1;
+                        if made % 200 == 0 {
+                            crate::library::prune_cache(&dir, crate::library::COVER_CACHE_MAX);
+                        }
                     }
-                }
-            });
+                });
             Mutex::new(tx)
         })
         .lock()
@@ -108,7 +146,10 @@ fn art_worker() -> std::sync::mpsc::Sender<ArtJob> {
         .clone()
 }
 
-fn respond(env: &ICoreWebView2Environment, body: Option<(Vec<u8>, &str, &str)>) -> windows::core::Result<ICoreWebView2WebResourceResponse> {
+fn respond(
+    env: &ICoreWebView2Environment,
+    body: Option<(Vec<u8>, &str, &str)>,
+) -> windows::core::Result<ICoreWebView2WebResourceResponse> {
     unsafe {
         match body {
             Some((body, mime, cache)) => {
@@ -118,14 +159,21 @@ fn respond(env: &ICoreWebView2Environment, body: Option<(Vec<u8>, &str, &str)>) 
                 let headers = HSTRING::from(format!("Content-Type: {mime}\nCache-Control: {cache}\nX-Content-Type-Options: nosniff\n{csp}"));
                 env.CreateWebResourceResponse(stream.as_ref(), 200, &HSTRING::from("OK"), &headers)
             }
-            None => env.CreateWebResourceResponse(None, 404, &HSTRING::from("Not Found"), &HSTRING::new()),
+            None => env.CreateWebResourceResponse(
+                None,
+                404,
+                &HSTRING::from("Not Found"),
+                &HSTRING::new(),
+            ),
         }
     }
 }
 
 /// Pochette lue : la requête en attente reçoit sa réponse (fil de l'interface).
 pub fn art_ready(n: u64, art: Option<(Vec<u8>, &'static str)>) {
-    let Some((args, deferral)) = PENDING.with(|p| p.borrow_mut().remove(&n)) else { return };
+    let Some((args, deferral)) = PENDING.with(|p| p.borrow_mut().remove(&n)) else {
+        return;
+    };
     ENV.with(|e| {
         if let Some(env) = e.borrow().as_ref() {
             if let Ok(resp) = respond(env, art.map(|(b, m)| (b, m, "max-age=86400"))) {
@@ -147,7 +195,11 @@ fn png(rgba: &[u8], size: u32) -> Vec<u8> {
         for &b in data {
             c ^= b as u32;
             for _ in 0..8 {
-                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                c = if c & 1 != 0 {
+                    0xEDB8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
             }
         }
         !c
@@ -195,7 +247,10 @@ fn png(rgba: &[u8], size: u32) -> Vec<u8> {
 static LABELS_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// L'interface va demander les noms des sorties audio (menu « Sortie audio »).
@@ -223,18 +278,31 @@ pub fn guard_permissions(webview: &wry::WebView) {
                 // ne peut afficher que l'interface de Pomme (navigation verrouillée)
                 let ours = uri.starts_with("https://music.apple.com/");
                 let mic = kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE;
-                let allow = ours && mic && now_ms() < LABELS_UNTIL.load(std::sync::atomic::Ordering::Relaxed);
+                let allow = ours
+                    && mic
+                    && now_ms() < LABELS_UNTIL.load(std::sync::atomic::Ordering::Relaxed);
                 if std::env::var_os("POMME_TEST").is_some() {
-                    crate::test_log(&format!("autorisation {} pour {uri} : {}", kind.0, if allow { "accordée" } else { "refusée" }));
+                    crate::test_log(&format!(
+                        "autorisation {} pour {uri} : {}",
+                        kind.0,
+                        if allow { "accordée" } else { "refusée" }
+                    ));
                 }
                 if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ {
                     return Ok(());
                 }
                 // accord du micro mémorisé (plus de demande ensuite) ; un refus du micro ne l'est jamais
-                if let Ok(a3) = windows::core::Interface::cast::<ICoreWebView2PermissionRequestedEventArgs3>(&args) {
+                if let Ok(a3) = windows::core::Interface::cast::<
+                    ICoreWebView2PermissionRequestedEventArgs3,
+                >(&args)
+                {
                     let _ = a3.SetSavesInProfile(allow || !mic);
                 }
-                args.SetState(if allow { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY })?;
+                args.SetState(if allow {
+                    COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                } else {
+                    COREWEBVIEW2_PERMISSION_STATE_DENY
+                })?;
                 Ok(())
             })),
             &mut token,

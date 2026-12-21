@@ -3,7 +3,9 @@
 //! écran de verrouillage) : titre, artiste, pochette et état de lecture.
 
 use serde_json::Value;
-use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig};
+use souvlaki::{
+    MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
+};
 use std::time::Duration;
 
 pub struct Controls {
@@ -34,7 +36,10 @@ impl Controls {
             .ok()?;
             Some(c)
         });
-        Controls { inner, last: String::new() }
+        Controls {
+            inner,
+            last: String::new(),
+        }
     }
 
     /// `{title, artist, album, art, duration, playing, position}`
@@ -53,7 +58,9 @@ impl Controls {
                 duration: v["duration"].as_f64().map(Duration::from_secs_f64),
             });
         }
-        let progress = v["position"].as_f64().map(|p| MediaPosition(Duration::from_secs_f64(p.max(0.0))));
+        let progress = v["position"]
+            .as_f64()
+            .map(|p| MediaPosition(Duration::from_secs_f64(p.max(0.0))));
         let _ = c.set_playback(match v["playing"].as_bool() {
             Some(true) => MediaPlayback::Playing { progress },
             Some(false) => MediaPlayback::Paused { progress },
