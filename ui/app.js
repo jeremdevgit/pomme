@@ -213,10 +213,15 @@ async function apiAll(path, onPage, max = 5000) {
   let complete = true;
   const all = await apiPages(path, items => { const r = onPage(items); if (r === false) complete = false; return r; }, max);
   if (complete) {
-    apple.lists.delete(key); apple.lists.set(key, { t: Date.now(), all: all.slice() });
+    apple.lists.delete(key); apple.lists.set(key, { t: Date.now(), all: deepFreeze(all.slice()) });
     if (apple.lists.size > 12) apple.lists.delete(apple.lists.keys().next().value);
   }
   return all;
+}
+/** Les collections gardées sont gelées : une vue ne peut pas modifier ce que la suivante relira. */
+function deepFreeze(o) {
+  if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const k of Object.keys(o)) deepFreeze(o[k]); }
+  return o;
 }
 async function apiPages(path, onPage, max) {
   const all = [];
@@ -1475,7 +1480,7 @@ const menu = {
       ['Lire plus tard', () => player.appleCommand(() => apple.music.playLater({ song: id })).then(() => toast('Ajouté à la file'), err => !isAbort(err) && toast('Impossible'))],
     ];
     if (apple.authorized) {
-      if (!String(s.type).startsWith('library')) items.push(['Ajouter à la bibliothèque', () => api(`/v1/me/library?ids[songs]=${id}`, { method: 'POST', cache: false }).then(() => { uncache('/v1/me/library/songs'); toast('Ajouté à la bibliothèque'); }, () => toast('Échec de l\'ajout'))]);
+      if (!String(s.type).startsWith('library')) items.push(['Ajouter à la bibliothèque', () => api(`/v1/me/library?ids[songs]=${id}`, { method: 'POST', cache: false }).then(() => { uncache('/v1/me/library/'); toast('Ajouté à la bibliothèque'); }, () => toast('Échec de l\'ajout'))]);
       items.push(['J\'aime', () => api(`/v1/me/ratings/songs/${id}`, { method: 'PUT', cache: false, body: { type: 'rating', attributes: { value: 1 } } }).then(() => toast('Ajouté à vos favoris'), () => toast('Échec'))]);
       if (opts.onRemove && opts.index >= 0) items.push(['Retirer de la playlist', () => opts.onRemove(opts.index)]);
       for (const p of apple.playlists.filter(p => p.attributes?.canEdit).slice(0, 15)) {
@@ -1742,7 +1747,8 @@ const views = {
   },
   'local-artists'(v, _, live) {
     if (!local.tracks.length) return localEmpty(v);
-    const artists = local.artists ||= [...new Set(local.tracks.map(t => t.album_artist || t.artist || trad('Artiste inconnu')))].sort((a, b) => a.localeCompare(b, LOCALE));
+    // artiste absent : '' dans la liste gardée, nom traduit à l'affichage
+    const artists = (local.artists ||= [...new Set(local.tracks.map(t => t.album_artist || t.artist || ''))].sort((a, b) => a.localeCompare(b, LOCALE))).map(a => a || trad('Artiste inconnu'));
     const photos = store.get('artistPhotos', {});
     v.innerHTML = `<h1>${trad('Artistes')}</h1><div class="grid"></div>`;
     const watch = artistPhotos(v, photos);
@@ -1832,7 +1838,7 @@ async function playlistView(v, id, live) {
       await api(`/v1/me/library/playlists/${id}`, { method: 'PATCH', cache: false, body: { attributes: { name: st.name } } });
       a.name = st.name; $('#pl-name', v).textContent = st.name;
       // barre latérale à jour tout de suite : Apple renvoie l'ancien nom quelques secondes
-      const p = apple.playlists.find(p => p.id === id); if (p?.attributes) p.attributes.name = st.name;
+      apple.playlists = apple.playlists.map(p => p.id === id ? { ...p, attributes: { ...p.attributes, name: st.name } } : p);
       const link = $(`#playlists a[data-pl="${CSS.escape(id)}"]`);
       if (link) { link.title = st.name; $('.label', link).textContent = st.name; }
     }
@@ -2021,7 +2027,8 @@ const settings = {
   render(v) {
     // la page est redessinée à chaque changement : le focus clavier reste sur le réglage touché
     const had = v.contains(document.activeElement) ? document.activeElement : null;
-    const refocus = had && (had.id ? '#' + CSS.escape(had.id) : had.dataset.cfg ? `[data-cfg="${had.dataset.cfg}"]` : null);
+    const stable = had && ['cfg', 'q', 'p', 'sl'].find(k => had.dataset[k] !== undefined);
+    const refocus = had && (had.id ? '#' + CSS.escape(had.id) : stable ? `[data-${stable}="${CSS.escape(had.dataset[stable])}"]` : null);
     const eq = this.eq, q = String(store.get('quality', 'auto')), dev = store.get('device', '');
     const tg = (on, attr, label) => `<span class="toggle${on ? ' on' : ''}" role="switch" tabindex="0" aria-checked="${!!on}" ${attr}><i></i>${trad(label)}</span>`;
     const sleepLeft = sleep.until ? Math.ceil((sleep.until - Date.now()) / 60000) : 0;
@@ -2215,6 +2222,23 @@ window.pomme = {
   },
 };
 
+/** Entrée / Espace : 'click' (activer la carte, la puce, l'interrupteur ou le lien qui a le focus),
+ *  'native' (la touche appartient au bouton), sinon null (raccourcis habituels). Seulement si le
+ *  focus a été amené au clavier (Tab) : après un clic souris, Chromium donne aussi le focus à
+ *  l'élément cliqué (et :focus-visible devient vrai dès qu'une touche est pressée), et Espace doit
+ *  rester lecture/pause comme avant. */
+let keyboardFocus = false;
+addEventListener('pointerdown', () => { keyboardFocus = false; }, true);
+addEventListener('keydown', e => { if (e.key === 'Tab') keyboardFocus = true; }, true);
+function keyAction(e, byKeyboard = keyboardFocus) {
+  if (e.key !== 'Enter' && e.key !== ' ') return null;
+  const t = e.target;
+  if (!byKeyboard || !t?.matches) return null;
+  if (t.matches('[tabindex="0"]') && !/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(t.tagName)) return 'click';
+  if (t.closest('button, summary, a[href]')) return 'native';
+  return null;
+}
+
 // ── démarrage ────────────────────────────────────────────────────────────
 function bind() {
   bindCards($('#view'));
@@ -2288,13 +2312,9 @@ function bind() {
   for (const bar of $$('.bar')) bar.addEventListener('click', e => { const r = bar.getBoundingClientRect(); const d = ui.duration || player.current()?.duration || 0; if (d) player.seek(((e.clientX - r.left) / r.width) * d); });
   addEventListener('keydown', e => {
     if ($('#network-dialog').open || $('#keys-dialog').open) return;
-    // clavier : Entrée ou Espace activent la carte, la puce, l'interrupteur ou le lien qui a le focus ;
-    // sur un bouton, ces touches appartiennent au bouton (et ne lancent plus aussi lecture/pause)
-    if (e.key === 'Enter' || e.key === ' ') {
-      const t = e.target;
-      if (t.matches?.('[tabindex="0"]') && !/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(t.tagName)) { e.preventDefault(); t.click(); return; }
-      if (t.closest?.('button, summary, a[href]')) return;
-    }
+    const act = keyAction(e);
+    if (act === 'click') { e.preventDefault(); e.target.click(); return; }
+    if (act === 'native') return;
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') { if (e.key === 'Escape') e.target.blur(); return; }
     if (e.key === 'Escape') { if (fullscreen.on) fullscreen.close(); else if (mini.on) mini.set(false); else menu.close(); }
     else if (e.code === 'Space') { e.preventDefault(); player.toggle(); }

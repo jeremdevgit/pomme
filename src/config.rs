@@ -23,7 +23,9 @@ pub struct Config {
     pub ui_scale: u32,
     /// la fenêtre rouvre à la même place et à la même taille
     pub remember_window: bool,
-    /// dernière position et taille de la fenêtre (pixels physiques)
+    /// dernière position et taille de la fenêtre ; illisible (fichier abîmé) : ignorée seule,
+    /// les autres réglages sont gardés
+    #[serde(default, deserialize_with = "lenient_geom")]
     pub window: Option<WindowGeom>,
     /// mini-lecteur au premier plan
     pub mini_on_top: bool,
@@ -33,11 +35,52 @@ pub struct Config {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowGeom {
+    /// coin supérieur gauche, en pixels de l'écran (sert à retrouver l'écran)
     pub x: i32,
     pub y: i32,
-    pub w: u32,
-    pub h: u32,
+    /// taille en unités logiques (pixels à 100 %) : indépendante de l'échelle de l'écran, elle
+    /// ne grandit ni ne rétrécit quand la fenêtre change d'écran ou à chaque lancement
+    pub w: f64,
+    pub h: f64,
     pub maximized: bool,
+}
+
+impl WindowGeom {
+    /// Taille de la zone cliente en pixels physiques, rapportée à l'échelle de son écran.
+    pub fn from_physical(
+        x: i32,
+        y: i32,
+        w: u32,
+        h: u32,
+        scale: f64,
+        maximized: bool,
+    ) -> WindowGeom {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        WindowGeom {
+            x,
+            y,
+            w: w as f64 / scale,
+            h: h as f64 / scale,
+            maximized,
+        }
+    }
+
+    /// Taille en pixels physiques sur un écran à l'échelle `scale` (arrondi comme tao).
+    pub fn physical_size(&self, scale: f64) -> (u32, u32) {
+        (
+            (self.w * scale).round() as u32,
+            (self.h * scale).round() as u32,
+        )
+    }
+}
+
+fn lenient_geom<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<WindowGeom>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).ok())
 }
 
 /// Tailles d'interface proposées (en %) ; 0 = automatique.
@@ -55,7 +98,12 @@ pub fn valid_scale(v: u32) -> u32 {
 /// Une fenêtre mémorisée n'est rétablie que si sa barre de titre tombe sur un écran
 /// actuellement branché (écran débranché, résolution changée) et si sa taille est plausible.
 pub fn geom_visible(g: &WindowGeom, screens: &[(i32, i32, u32, u32)]) -> bool {
-    if g.w < 320 || g.h < 300 || g.w > 20_000 || g.h > 20_000 {
+    if !(g.w.is_finite() && g.h.is_finite())
+        || g.w < 320.0
+        || g.h < 300.0
+        || g.w > 20_000.0
+        || g.h > 20_000.0
+    {
         return false;
     }
     // bande de 120 × 32 px en haut de la fenêtre, là où on l'attrape
@@ -173,11 +221,11 @@ mod tests {
     #[test]
     fn fenetre_retablie_seulement_sur_un_ecran_present() {
         let screens = [(0, 0, 1920, 1080), (1920, 0, 2560, 1440)];
-        let g = |x, y, w, h| WindowGeom {
+        let g = |x, y, w: u32, h: u32| WindowGeom {
             x,
             y,
-            w,
-            h,
+            w: w as f64,
+            h: h as f64,
             maximized: false,
         };
         assert!(geom_visible(&g(100, 100, 1240, 800), &screens));
@@ -198,5 +246,55 @@ mod tests {
             "taille absurde"
         );
         assert!(!geom_visible(&g(100, 100, 1240, 800), &[]));
+    }
+
+    #[test]
+    fn taille_stable_d_un_lancement_a_l_autre_quelle_que_soit_l_echelle() {
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0] {
+            let (mut pw, mut ph) = (1551u32, 999u32);
+            let first = WindowGeom::from_physical(0, 0, pw, ph, scale, false);
+            // enregistrée puis rétablie dix fois : aucune dérive
+            for _ in 0..10 {
+                let g = WindowGeom::from_physical(0, 0, pw, ph, scale, false);
+                (pw, ph) = g.physical_size(scale);
+            }
+            assert_eq!((pw, ph), (1551, 999), "échelle {scale}");
+            assert_eq!(WindowGeom::from_physical(0, 0, pw, ph, scale, false), first);
+        }
+        // même taille logique sur deux écrans d'échelles différentes : 1240 × 800 à 100 % et à 150 %
+        let g = WindowGeom::from_physical(0, 0, 1860, 1200, 1.5, false);
+        assert_eq!((g.w, g.h), (1240.0, 800.0));
+        assert_eq!(g.physical_size(1.0), (1240, 800));
+        assert_eq!(g.physical_size(1.5), (1860, 1200));
+        // échelle absurde : traitée comme 100 %
+        assert_eq!(
+            WindowGeom::from_physical(0, 0, 800, 600, 0.0, false).w,
+            800.0
+        );
+    }
+
+    #[test]
+    fn position_illisible_ignoree_sans_perdre_les_autres_reglages() {
+        for bad in [r#""abc""#, r#"{"x":"a"}"#, "42", r#"{"x":1}"#] {
+            let j = format!(r#"{{"gpu":false,"autostart":true,"ui_scale":125,"window":{bad}}}"#);
+            let c: Config = serde_json::from_str(&j).unwrap();
+            assert!(!c.gpu && c.autostart, "{bad}");
+            assert_eq!(c.ui_scale, 125);
+            assert_eq!(c.window, None);
+        }
+        let ok: Config = serde_json::from_str(
+            r#"{"window":{"x":-8,"y":10,"w":1240.0,"h":800.0,"maximized":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            ok.window.map(|g| (g.x, g.w, g.maximized)),
+            Some((-8, 1240.0, true))
+        );
+        assert_eq!(
+            serde_json::from_str::<Config>(r#"{"window":null}"#)
+                .unwrap()
+                .window,
+            None
+        );
     }
 }

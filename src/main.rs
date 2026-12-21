@@ -299,7 +299,9 @@ fn main() {
             .collect();
         if config::geom_visible(&g, &screens) {
             window.set_outer_position(tao::dpi::PhysicalPosition::new(g.x, g.y));
-            window.set_inner_size(tao::dpi::PhysicalSize::new(g.w, g.h));
+            // taille logique : convertie à l'échelle de l'écran où la fenêtre vient d'être placée,
+            // et conservée par tao si Windows change encore l'échelle à l'affichage (WM_DPICHANGED)
+            window.set_inner_size(tao::dpi::LogicalSize::new(g.w, g.h));
             maximize_on_show = g.maximized;
         }
     }
@@ -621,7 +623,20 @@ fn remember_geometry(window: &tao::window::Window, cfg: &mut config::Config) -> 
             maximized: true,
             ..g
         },
-        (true, None) => return false,
+        // agrandie dès le premier lancement : taille normale par défaut sur l'écran de la fenêtre,
+        // et l'état agrandi est mémorisé
+        (true, None) => {
+            let Some(m) = window.current_monitor() else {
+                return false;
+            };
+            config::WindowGeom {
+                x: m.position().x + 80,
+                y: m.position().y + 60,
+                w: 1240.0,
+                h: 800.0,
+                maximized: true,
+            }
+        }
         (false, _) => {
             let (Ok(p), s) = (window.outer_position(), window.inner_size()) else {
                 return false;
@@ -629,13 +644,16 @@ fn remember_geometry(window: &tao::window::Window, cfg: &mut config::Config) -> 
             if s.width == 0 || s.height == 0 {
                 return false;
             }
-            config::WindowGeom {
-                x: p.x,
-                y: p.y,
-                w: s.width,
-                h: s.height,
-                maximized: false,
-            }
+            // taille rapportée à l'échelle de l'écran : un changement d'échelle (WM_DPICHANGED)
+            // ne modifie pas la taille enregistrée
+            config::WindowGeom::from_physical(
+                p.x,
+                p.y,
+                s.width,
+                s.height,
+                window.scale_factor(),
+                false,
+            )
         }
     };
     if cfg.window == Some(next) {

@@ -35,6 +35,8 @@ const code = cut('const uncache = ', '// ── bibliothèque locale') + cut('fu
   calls.length = 0; pages = 0;
   const again = await apiAll('/v1/me/library/songs?limit=100', items => { pages++; assert.equal(items.length, 25000); }, 30000);
   assert.equal(calls.length, 0); assert.equal(pages, 1); assert.equal(again.length, 25000);
+  assert.ok(Object.isFrozen(again[0]), 'éléments gardés gelés');
+  assert.throws(() => { 'use strict'; again[0].id = -1; });
   again.length = 0; // une vue qui modifie sa copie n'abîme pas la collection gardée
   assert.equal((await apiAll('/v1/me/library/songs?limit=100', () => { }, 30000)).length, 25000);
   // après 3 minutes (bibliothèque) ou une modification : relue
@@ -64,5 +66,28 @@ const code = cut('const uncache = ', '// ── bibliothèque locale') + cut('fu
   live = false;
   await new Promise(r => setTimeout(r, 30));
   assert.equal((g2.html.match(/<i>/g) || []).length, 240);
+  // Entrée / Espace : activation seulement si le focus vient du clavier
+  const ka = vm.runInNewContext(cut('function keyAction(', '// ── démarrage') + ';keyAction', { keyboardFocus: false });
+  const el = (tag, { tab = false, visible = true, inButton = false } = {}) => ({
+    tagName: tag,
+    visible,
+    matches: sel => sel === '[tabindex="0"]' ? tab : false,
+    closest: () => (tag === 'BUTTON' || inButton ? {} : null),
+  });
+  const key = (k, target) => ka({ key: k, target }, target.visible !== false);
+  // clavier (Tab puis Entrée/Espace)
+  assert.equal(key(' ', el('A', { tab: true })), 'click', 'lien de navigation');
+  assert.equal(key('Enter', el('DIV', { tab: true })), 'click', 'carte');
+  assert.equal(key(' ', el('BUTTON')), 'native', 'bouton : la touche lui appartient');
+  // souris : l'élément cliqué a le focus, sans Tab → Espace reste lecture/pause
+  assert.equal(key(' ', el('A', { tab: true, visible: false })), null, 'clic sur « Morceaux » puis Espace');
+  assert.equal(key(' ', el('DIV', { tab: true, visible: false })), null, 'clic sur une carte puis Espace');
+  assert.equal(key(' ', el('BUTTON', { visible: false })), null, 'clic sur « Suivant » puis Espace');
+  assert.equal(key(' ', el('SPAN', { visible: false, inButton: true })), null, 'clic sur le bouton lecture d\'une carte');
+  // autres touches et champs
+  assert.equal(key('a', el('DIV', { tab: true })), null);
+  assert.equal(key(' ', el('INPUT', { tab: true })), null);
+  assert.equal(key(' ', { tagName: 'BODY', visible: false }), null);
+  assert.equal(ka({ key: ' ', target: el('A', { tab: true }) }), null, 'par défaut : focus souris');
   console.log('Navigation passed');
 })().catch(e => { console.error(e); process.exit(1); });
