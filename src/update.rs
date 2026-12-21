@@ -451,7 +451,8 @@ mod tests {
 
     fn signed_as(data: &[u8], comment: &str) -> (String, String) {
         let b64 = base64::engine::general_purpose::STANDARD;
-        let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let kp = minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
+            .unwrap();
         let pk = b64.encode(kp.pk.to_box().unwrap().to_string());
         let sig = minisign::sign(
             Some(&kp.pk),
