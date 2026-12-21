@@ -135,7 +135,9 @@ pub fn verify_with(
     let sig = text(sig_b64)
         .and_then(|t| minisign_verify::Signature::decode(&t).ok())
         .ok_or(UpdateError::Signature)?;
-    key.verify(data, &sig, true)
+    // `false` : seules les signatures « préhachées » (format `ED`, celui de `tauri signer sign` et de
+    // toutes les versions publiées) sont acceptées ; l'ancien format non haché est refusé
+    key.verify(data, &sig, false)
         .map_err(|_| UpdateError::Signature)?;
     // le commentaire signé lie le fichier à la version annoncée (`tauri signer sign --app-version`) :
     // un ancien installateur, même correctement signé, ne peut pas être présenté comme une nouvelle version
@@ -542,6 +544,31 @@ mod tests {
         assert!(take_failure(&d));
         assert!(!take_failure(&d), "affiché une seule fois");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Signature réellement publiée avec Pomme 0.6.0 (fichier `Pomme-Setup.exe.sig` de la version).
+    const SIG_0_6_0: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTL014bEV3ZWRBMzVJSGtOOVloR2xZWWdUUEc4Y3NkV01HbXNRKzliOUdvU21XMUl2d1RNRUZ1ZklpR0EwMVpjcmNzeVZEK1p5Y1MyZ3NaZ1ZOc0hzUFlNYS9qcnNNOWdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDc5NzM1CWZpbGU6UG9tbWUtU2V0dXAuZXhlCXZlcnNpb246MC42LjAKSHlNdzhLa3dhYkNrV3grTmEzZXE5ZlhlVVFHNWVhZm12Tm9TWnRwaHRlVnFTRG5lKzdyTEorM3RqYVNFZE5JNkRZNkpjc2hzRXdhTXdXZHphV3hJRHc9PQo=";
+
+    #[test]
+    fn le_format_publie_reste_lisible_avec_la_cle_embarquee() {
+        // format des fichiers .sig publiés inchangé : décodés, même clé (identifiant), algorithme
+        // préhaché accepté en mode strict ; seul le contenu (absent ici) fait échouer la vérification
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let text = |s: &str| String::from_utf8(b64.decode(s).unwrap()).unwrap();
+        let key = minisign_verify::PublicKey::decode(&text(PUBLIC_KEY)).unwrap();
+        let sig = minisign_verify::Signature::decode(&text(SIG_0_6_0)).unwrap();
+        assert!(sig
+            .trusted_comment()
+            .split('\t')
+            .any(|f| f == "version:0.6.0"));
+        assert!(matches!(
+            key.verify(b"pas l'installateur", &sig, false),
+            Err(minisign_verify::Error::InvalidSignature)
+        ));
+        assert_eq!(
+            verify(b"pas l'installateur", SIG_0_6_0, &v("0.6.0")),
+            Err(UpdateError::Signature)
+        );
     }
 
     #[test]

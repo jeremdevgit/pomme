@@ -72,7 +72,7 @@ appearance.apply();
 // ── Apple Music ─────────────────────────────────────────────────────────
 /** Message d'erreur du moteur natif (« Fichier illisible : détail ») : traduit, détail conservé. */
 const tradErr = m => { m = String(m || ''); const i = m.indexOf(' : '); return i > 0 && trad(m) === m ? trad(m.slice(0, i)) + trad(' : ') + m.slice(i + 3) : trad(m); };
-const apple = { music: null, token: null, sf: 'fr', ok: false, authorized: false, cache: new Map(), playlists: [] };
+const apple = { music: null, token: null, sf: 'fr', ok: false, authorized: false, cache: new Map(), lists: new Map(), playlists: [] };
 
 /** Clé du lecteur web d'Apple : relue sur music.apple.com puis gardée tant
  *  qu'elle est valable (plusieurs semaines). */
@@ -197,14 +197,32 @@ async function api(path, { method = 'GET', body, cache = method === 'GET' } = {}
   if (cache) { apple.cache.delete(path); apple.cache.set(path, { t: Date.now(), j }); if (apple.cache.size > 150) apple.cache.delete(apple.cache.keys().next().value); }
   return j;
 }
-const uncache = prefix => { for (const k of [...apple.cache.keys()]) if (k.startsWith(prefix)) apple.cache.delete(k); };
+const uncache = prefix => {
+  for (const k of [...apple.cache.keys()]) if (k.startsWith(prefix)) apple.cache.delete(k);
+  for (const k of [...apple.lists.keys()]) if (k.startsWith(prefix)) apple.lists.delete(k);
+};
 
-/** Toutes les pages d'une collection, livrées au fur et à mesure. */
+/** Toutes les pages d'une collection, livrées au fur et à mesure. La collection complète est gardée
+ *  en mémoire (3 min pour la bibliothèque, 30 min pour le catalogue) : revenir sur « Morceaux » ou
+ *  « Albums » est immédiat. Les pages, elles, ne passent plus par le cache des réponses : 200 pages
+ *  de 100 morceaux en chassaient tout le reste (150 entrées) et étaient redemandées à chaque visite. */
 async function apiAll(path, onPage, max = 5000) {
+  const key = path + '#' + max, ttl = path.startsWith('/v1/me/') ? 180e3 : 1800e3;
+  const hit = apple.lists.get(key);
+  if (hit && Date.now() - hit.t < ttl) { const copy = hit.all.slice(); onPage(copy); return copy; }
+  let complete = true;
+  const all = await apiPages(path, items => { const r = onPage(items); if (r === false) complete = false; return r; }, max);
+  if (complete) {
+    apple.lists.delete(key); apple.lists.set(key, { t: Date.now(), all: all.slice() });
+    if (apple.lists.size > 12) apple.lists.delete(apple.lists.keys().next().value);
+  }
+  return all;
+}
+async function apiPages(path, onPage, max) {
   const all = [];
   // le lien « page suivante » d'Apple perd les options (include, limit…) : on les y remet
   const keep = new URLSearchParams(path.split('?')[1] || '');
-  const first = await api(path);
+  const first = await api(path, { cache: false });
   for (const d of first.data || []) all.push(d);
   if (onPage(all) === false || !first.next) return all;
   const per = (first.data || []).length, total = Math.min(first.meta?.total || 0, max);
@@ -214,7 +232,7 @@ async function apiAll(path, onPage, max = 5000) {
     for (let o = per; o < total; o += per) offsets.push(o);
     const page = async o => {
       const q = new URLSearchParams(keep); q.set('offset', o);
-      try { return await api(base + '?' + q); } catch { return api(base + '?' + q); }
+      try { return await api(base + '?' + q, { cache: false }); } catch { return api(base + '?' + q, { cache: false }); }
     };
     for (let i = 0; i < offsets.length; i += 4) {
       const got = await Promise.all(offsets.slice(i, i + 4).map(page));
@@ -231,7 +249,7 @@ async function apiAll(path, onPage, max = 5000) {
   };
   let next = nextOf(first.next);
   while (next && all.length < max) {
-    const r = await api(next);
+    const r = await api(next, { cache: false });
     for (const d of r.data || []) all.push(d);
     if (onPage(all) === false || !r.next) break;
     next = nextOf(r.next);
@@ -240,8 +258,8 @@ async function apiAll(path, onPage, max = 5000) {
 }
 
 // ── bibliothèque locale et réglages natifs ───────────────────────────────
-const local = { tracks: [], folders: [], offline: [], byId: new Map(), scanning: false, streams: new Map(), index: null };
-const app = { closeToTray: true, autostart: false, gpu: true, discord: true, discordId: '', autoUpdate: true, version: '', devices: [] };
+const local = { tracks: [], folders: [], offline: [], byId: new Map(), dropped: new Map(), scanning: false, streams: new Map(), index: null, items: null, albums: null };
+const app = { closeToTray: true, autostart: false, gpu: true, discord: true, discordId: '', autoUpdate: true, uiScale: 0, rememberWindow: true, miniOnTop: true, minimizeToTray: false, version: '', devices: [] };
 
 // ── mises à jour (vérifiées par signature côté natif ; texte réseau affiché en texte brut) ──
 const updater = {
@@ -1376,7 +1394,7 @@ function card(item, size = 172) {
   const type = item.type || '';
   const title = a.name || a.title?.stringForDisplay || '';
   const sub = a.artistName || a.curatorName || (type.includes('playlist') ? 'Playlist' : type.includes('station') ? 'Radio' : '');
-  return `<div class="card${type.includes('artist') ? ' round' : ''}" data-type="${esc(type)}" data-id="${esc(item.id)}"><div class="art">${img(artUrl(a.artwork, size))}${type.includes('artist') ? '' : `<span class="hover-play"><svg viewBox="0 0 24 24">${ICON_PLAY}</svg></span>`}</div><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div>`;
+  return `<div class="card${type.includes('artist') ? ' round' : ''}" tabindex="0" data-type="${esc(type)}" data-id="${esc(item.id)}"><div class="art">${img(artUrl(a.artwork, size))}${type.includes('artist') ? '' : `<span class="hover-play"><svg viewBox="0 0 24 24">${ICON_PLAY}</svg></span>`}</div><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div>`;
 }
 /** Clics sur les cartes : un seul écouteur sur #view, posé au démarrage (un
  *  écouteur ajouté à chaque page s'accumulait et rejouait chaque clic N fois). */
@@ -1398,6 +1416,20 @@ function playItem(type, id) {
   if (type.includes('playlist')) return player.playApple({ playlist: id });
   if (type.includes('album')) return player.playApple({ album: id });
   if (type.includes('song')) return player.playApple({ song: id });
+}
+/** Grille longue (milliers d'albums ou d'artistes) : les premières cartes tout de suite, le reste par
+ *  lots entre deux images ; la page s'affiche sans attendre la construction de toutes les cartes. */
+function fillGrid(g, items, html, live, onBatch) {
+  let i = 0;
+  const step = n => {
+    if (!g.isConnected && i) return;
+    if (live && !live()) return;
+    const part = items.slice(i, i + n); i += part.length;
+    g.insertAdjacentHTML('beforeend', part.map(html).join(''));
+    onBatch?.();
+    if (i < items.length) requestAnimationFrame(() => step(1500));
+  };
+  step(240);
 }
 function section(title, items, size) {
   if (!items?.length) return '';
@@ -1421,7 +1453,7 @@ const menu = {
     this.close();
     const m = document.createElement('div');
     m.className = 'menu';
-    m.innerHTML = items.map((it, i) => `<div class="qitem" data-i="${i}">${esc(trad(it[0]))}</div>`).join('');
+    m.innerHTML = items.map((it, i) => `<div class="qitem" role="menuitem" tabindex="0" data-i="${i}">${esc(trad(it[0]))}</div>`).join('');
     m.addEventListener('click', ev => { const r = ev.target.closest('[data-i]'); if (r) { items[+r.dataset.i][1](); this.close(); } });
     document.body.appendChild(m);
     m.style.left = Math.max(8, Math.min(e.clientX, innerWidth - m.offsetWidth - 8)) + 'px';
@@ -1443,7 +1475,7 @@ const menu = {
       ['Lire plus tard', () => player.appleCommand(() => apple.music.playLater({ song: id })).then(() => toast('Ajouté à la file'), err => !isAbort(err) && toast('Impossible'))],
     ];
     if (apple.authorized) {
-      if (!String(s.type).startsWith('library')) items.push(['Ajouter à la bibliothèque', () => api(`/v1/me/library?ids[songs]=${id}`, { method: 'POST', cache: false }).then(() => toast('Ajouté à la bibliothèque'), () => toast('Échec de l\'ajout'))]);
+      if (!String(s.type).startsWith('library')) items.push(['Ajouter à la bibliothèque', () => api(`/v1/me/library?ids[songs]=${id}`, { method: 'POST', cache: false }).then(() => { uncache('/v1/me/library/songs'); toast('Ajouté à la bibliothèque'); }, () => toast('Échec de l\'ajout'))]);
       items.push(['J\'aime', () => api(`/v1/me/ratings/songs/${id}`, { method: 'PUT', cache: false, body: { type: 'rating', attributes: { value: 1 } } }).then(() => toast('Ajouté à vos favoris'), () => toast('Échec'))]);
       if (opts.onRemove && opts.index >= 0) items.push(['Retirer de la playlist', () => opts.onRemove(opts.index)]);
       for (const p of apple.playlists.filter(p => p.attributes?.canEdit).slice(0, 15)) {
@@ -1482,27 +1514,33 @@ const addToPlaylist = (pid, songIds) => api(`/v1/me/library/playlists/${pid}/tra
 // ── navigation ───────────────────────────────────────────────────────────
 const router = {
   view: 'home', arg: null, history: [], cleanup: [], token: 0,
-  go(view, arg, push = true) {
-    if (push && (view !== this.view || arg !== this.arg)) this.history.push([this.view, this.arg]);
+  go(view, arg, push = true, scroll = 0) {
+    // la position de défilement est gardée : « Retour » revient là où on était
+    if (push && (view !== this.view || arg !== this.arg)) { this.history.push([this.view, this.arg, $('#main').scrollTop]); if (this.history.length > 50) this.history.shift(); }
     this.view = view; this.arg = arg;
     if (!['album', 'playlist', 'artist', 'search', 'local-album'].includes(view)) store.set('view', view);
     $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.view === view || (view === 'playlist' && !!a.dataset.pl && a.dataset.pl === arg)));
     document.body.classList.remove('drawer');
     if (fullscreen.on) fullscreen.close();
-    this.render();
+    this.render(scroll);
   },
-  back() { const h = this.history.pop(); if (h) this.go(h[0], h[1], false); },
-  render() {
+  back() { const h = this.history.pop(); if (h) this.go(h[0], h[1], false, h[2] || 0); },
+  render(scroll = 0) {
     this.cleanup.forEach(f => f()); this.cleanup = [];
     menu.close();
-    const v = $('#view');
-    $('#main').scrollTop = 0;
+    const v = $('#view'), main = $('#main');
+    main.scrollTop = 0;
     const token = ++this.token;
     const live = () => token === this.token;
-    v.innerHTML = '<div class="spinner"></div>';
+    // page vidée tout de suite ; l'indicateur de chargement n'apparaît que si la page tarde
+    // (une page en mémoire s'affiche sans clignoter)
+    v.replaceChildren();
+    const slow = setTimeout(() => { if (live() && !v.firstChild) v.innerHTML = '<div class="spinner"></div>'; }, 150);
     const fn = views[this.view] || views.home;
     const ready = this.view.startsWith('local') || this.view === 'settings' || this.view === 'history' ? null : appleReady;
-    Promise.resolve(ready).then(() => live() && fn(v, this.arg, live)).catch(e => {
+    const restore = n => { if (!live()) return; main.scrollTop = scroll; if (main.scrollTop < scroll - 2 && n < 40) requestAnimationFrame(() => restore(n + 1)); };
+    Promise.resolve(ready).then(() => live() && fn(v, this.arg, live)).then(() => { clearTimeout(slow); if (scroll) restore(0); }).catch(e => {
+      clearTimeout(slow);
       log('vue ' + this.view + ' en erreur : ' + (e.message || e));
       if (live()) v.innerHTML = `<div class="empty"><h2>${trad('Impossible de charger cette page')}</h2><div>${esc(e.message || e)}</div></div>`;
     });
@@ -1621,7 +1659,7 @@ const views = {
       g.insertAdjacentHTML('beforeend', all.slice(shown).map(a => {
         const name = a.attributes?.name, cat = a.relationships?.catalog?.data?.[0];
         const to = cat?.id ? `data-type="artists" data-id="${esc(cat.id)}"` : `data-name="${esc(name)}"`;
-        return `<div class="card round" ${to}>${artistArt(name, cat?.attributes?.artwork)}<div class="t">${esc(name)}</div></div>`;
+        return `<div class="card round" tabindex="0" ${to}>${artistArt(name, cat?.attributes?.artwork)}<div class="t">${esc(name)}</div></div>`;
       }).join('')); shown = all.length;
     });
   },
@@ -1649,7 +1687,7 @@ const views = {
     songTable(v, tracks.map(songOf), (items, i) => player.playApple({ album: id, startWith: i, startPosition: i }));
     $('#pa').onclick = () => player.playApple({ album: id });
     $('#sh').onclick = () => tracks.length ? playAppleSongs(shuffled(tracks.map(songOf)), 0) : player.playApple({ album: id });
-    $('#add')?.addEventListener('click', () => api(`/v1/me/library?ids[albums]=${id}`, { method: 'POST', cache: false }).then(() => toast('Album ajouté à la bibliothèque'), () => toast('Échec de l\'ajout')));
+    $('#add')?.addEventListener('click', () => api(`/v1/me/library?ids[albums]=${id}`, { method: 'POST', cache: false }).then(() => { uncache('/v1/me/library/'); toast('Album ajouté à la bibliothèque'); }, () => toast('Échec de l\'ajout')));
   },
   async playlist(v, id, live) { return playlistView(v, id, live); },
   async artist(v, id, live) {
@@ -1687,22 +1725,28 @@ const views = {
   'local-songs'(v) {
     if (!local.tracks.length) return localEmpty(v);
     v.innerHTML = `<div class="row-head"><h1>${trad('Morceaux')}</h1><span class="muted">${tradn(local.tracks.length, '{n} morceau', '{n} morceaux')}</span><button class="btn" id="sh">${trad('Aléatoire')}</button></div>`;
-    const items = local.tracks.map(localOf);
+    // liste convertie une fois par bibliothèque (50 000 objets recréés à chaque visite sinon)
+    const items = local.items ||= local.tracks.map(localOf);
     songTable(v, items, playLocalSongs);
     $('#sh').onclick = () => playLocalSongs(shuffled(items), 0);
   },
   'local-albums'(v, _, live, title) {
     if (!local.tracks.length) return localEmpty(v);
-    const albums = new Map();
-    for (const t of local.tracks) { const k = (t.album_artist || '') + '\u0001' + (t.album || ''); if (!albums.has(k)) albums.set(k, t); }
-    v.innerHTML = `<h1>${esc(trad(title || 'Albums'))}</h1><div class="grid">${[...albums].map(([k, t]) => `<div class="card" data-key="${esc(k)}"><div class="art">${t.art ? img('art/' + t.id) : ''}</div><div class="t">${esc(t.album || trad('Sans album'))}</div><div class="s">${esc(t.album_artist || t.artist)}</div></div>`).join('')}</div>`;
+    if (!local.albums) {
+      const albums = new Map();
+      for (const t of local.tracks) { const k = (t.album_artist || '') + '\u0001' + (t.album || ''); if (!albums.has(k)) albums.set(k, t); }
+      local.albums = [...albums];
+    }
+    v.innerHTML = `<h1>${esc(trad(title || 'Albums'))}</h1><div class="grid"></div>`;
+    fillGrid($('.grid', v), local.albums, ([k, t]) => `<div class="card" tabindex="0" data-key="${esc(k)}"><div class="art">${t.art ? img('art/' + t.id) : ''}</div><div class="t">${esc(t.album || trad('Sans album'))}</div><div class="s">${esc(t.album_artist || t.artist)}</div></div>`, live);
   },
-  'local-artists'(v) {
+  'local-artists'(v, _, live) {
     if (!local.tracks.length) return localEmpty(v);
-    const artists = [...new Set(local.tracks.map(t => t.album_artist || t.artist || trad('Artiste inconnu')))].sort((a, b) => a.localeCompare(b, LOCALE));
+    const artists = local.artists ||= [...new Set(local.tracks.map(t => t.album_artist || t.artist || trad('Artiste inconnu')))].sort((a, b) => a.localeCompare(b, LOCALE));
     const photos = store.get('artistPhotos', {});
-    v.innerHTML = `<h1>${trad('Artistes')}</h1><div class="grid">${artists.map(a => `<div class="card round" data-name="${esc(a)}">${artistArt(a, photos[a])}<div class="t">${esc(a)}</div></div>`).join('')}</div>`;
-    artistPhotos(v, photos);
+    v.innerHTML = `<h1>${trad('Artistes')}</h1><div class="grid"></div>`;
+    const watch = artistPhotos(v, photos);
+    fillGrid($('.grid', v), artists, a => `<div class="card round" tabindex="0" data-name="${esc(a)}">${artistArt(a, photos[a])}<div class="t">${esc(a)}</div></div>`, live, watch);
   },
   'local-album'(v, key) {
     const [aa, al] = String(key).split('\u0001');
@@ -1722,7 +1766,7 @@ const views = {
  *  l'affichage de chaque carte (une requête à la fois, résultat mémorisé,
  *  '' si aucun artiste ne correspond). */
 function artistPhotos(v, photos) {
-  if (!apple.ok || !window.IntersectionObserver) return;
+  if (!apple.ok || !window.IntersectionObserver) return () => { };
   const queue = []; let busy = false;
   const pump = async () => {
     if (busy) return; busy = true;
@@ -1743,7 +1787,12 @@ function artistPhotos(v, photos) {
     for (const e of es) if (e.isIntersecting) { io.unobserve(e.target); queue.push(e.target); }
     pump();
   }, { rootMargin: '200px' });
-  for (const c of v.querySelectorAll('.card[data-name]')) if (!(c.dataset.name in photos)) io.observe(c);
+  // cartes ajoutées par lots : chacune n'est observée qu'une fois
+  const seen = new WeakSet();
+  const watch = () => { for (const c of v.querySelectorAll('.card[data-name]')) if (!seen.has(c)) { seen.add(c); if (!(c.dataset.name in photos)) io.observe(c); } };
+  router.cleanup.push(() => io.disconnect());
+  watch();
+  return watch;
 }
 
 function localEmpty(v) {
@@ -1758,7 +1807,7 @@ async function loadPlaylists() {
   try {
     const all = await apiAll('/v1/me/library/playlists?limit=100', () => { }, 1000);
     apple.playlists = all;
-    box.innerHTML = `<a id="newpl"><svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg><span class="label">${trad('Nouvelle playlist')}</span></a>` + all.map(p => `<a data-pl="${esc(p.id)}" title="${esc(p.attributes?.name)}"><span class="pl-ic">${p.attributes?.artwork ? img(artUrl(p.attributes.artwork, 22)) : PL_ICON}</span><span class="label">${esc(p.attributes?.name)}</span></a>`).join('');
+    box.innerHTML = `<a id="newpl" tabindex="0"><svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg><span class="label">${trad('Nouvelle playlist')}</span></a>` + all.map(p => `<a data-pl="${esc(p.id)}" tabindex="0" title="${esc(p.attributes?.name)}"><span class="pl-ic">${p.attributes?.artwork ? img(artUrl(p.attributes.artwork, 22)) : PL_ICON}</span><span class="label">${esc(p.attributes?.name)}</span></a>`).join('');
   } catch { box.innerHTML = ''; }
 }
 
@@ -1857,7 +1906,7 @@ async function playlistView(v, id, live) {
       return;
     }
     box.innerHTML = `<div class="editbar glass"><input type="text" id="pl-rename" value="${esc(st.name)}" maxlength="100" title="${trad('Nom de la playlist')}">
-      <div class="grp"><span class="muted">${trad('Trier :')}</span><span class="chip" data-s="title">${trad('Titre')}</span><span class="chip" data-s="artist">${trad('Artiste')}</span><span class="chip" data-s="album">${trad('Album')}</span><span class="chip" data-s="duration">${trad('Durée')}</span><span class="chip" data-s="shuffle">${trad('Mélanger')}</span><span class="chip" data-s="reverse">${trad('Inverser')}</span></div>
+      <div class="grp"><span class="muted">${trad('Trier :')}</span><span role="button" tabindex="0" class="chip" data-s="title">${trad('Titre')}</span><span role="button" tabindex="0" class="chip" data-s="artist">${trad('Artiste')}</span><span role="button" tabindex="0" class="chip" data-s="album">${trad('Album')}</span><span role="button" tabindex="0" class="chip" data-s="duration">${trad('Durée')}</span><span role="button" tabindex="0" class="chip" data-s="shuffle">${trad('Mélanger')}</span><span role="button" tabindex="0" class="chip" data-s="reverse">${trad('Inverser')}</span></div>
       <input type="search" id="pl-add" placeholder="${trad('Ajouter des morceaux : rechercher un titre, un artiste…')}"></div><div id="pl-results" class="add-results glass" hidden></div>`;
     $('#pl-rename', v).oninput = e => { st.name = e.target.value.trim() || a.name; };
     box.querySelectorAll('[data-s]').forEach(c => c.onclick = () => {
@@ -1963,25 +2012,31 @@ const EQ_PRESETS = {
   'Voix': [-2, -1, 0, 2, 4, 4, 3, 1, 0, -1], 'Rock': [4, 3, 1, -1, -2, -1, 1, 3, 4, 4], 'Électro': [5, 4, 1, 0, -1, 1, 0, 2, 4, 5],
   'Classique': [3, 2, 1, 0, 0, 0, -1, 0, 2, 3], 'Casque': [2, 1, 0, -1, 0, 1, 2, 2, 3, 1], 'Loudness': [5, 3, 0, 0, -1, 0, 0, 1, 3, 4],
 };
+/** Tailles d'interface (en %, 0 : automatique selon l'écran) : mêmes valeurs que config::UI_SCALES. */
+const UI_SCALES = [0, 80, 90, 100, 110, 125, 150];
 const FREQS = ['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
 const settings = {
   eq: store.get('eq', { enabled: false, preamp: 0, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
   sendEq() { native('audio.eq', { eq: this.eq }); store.set('eq', this.eq); },
   render(v) {
+    // la page est redessinée à chaque changement : le focus clavier reste sur le réglage touché
+    const had = v.contains(document.activeElement) ? document.activeElement : null;
+    const refocus = had && (had.id ? '#' + CSS.escape(had.id) : had.dataset.cfg ? `[data-cfg="${had.dataset.cfg}"]` : null);
     const eq = this.eq, q = String(store.get('quality', 'auto')), dev = store.get('device', '');
-    const tg = (on, attr, label) => `<span class="toggle${on ? ' on' : ''}" ${attr}><i></i>${trad(label)}</span>`;
+    const tg = (on, attr, label) => `<span class="toggle${on ? ' on' : ''}" role="switch" tabindex="0" aria-checked="${!!on}" ${attr}><i></i>${trad(label)}</span>`;
     const sleepLeft = sleep.until ? Math.ceil((sleep.until - Date.now()) / 60000) : 0;
     v.innerHTML = `<h1>${trad('Réglages')}</h1>
     <div class="card-box glass"><h2 style="margin-top:0">${trad('Langue')}</h2>
       <div class="row-head" style="gap:10px"><span>${trad("Langue de l'interface")}</span><span data-langues></span></div></div>
     <div class="card-box glass"><h2 style="margin-top:0">${trad('Apparence et confort')}</h2><div class="stack">
       <label class="row-head">${trad('Thème')}<select id="theme">${[['glass', 'Verre'], ['midnight', 'Minuit'], ['contrast', 'Contraste élevé']].map(([k, label]) => `<option value="${k}"${document.body.dataset.theme === k ? ' selected' : ''}>${trad(label)}</option>`).join('')}</select></label>
+      <label class="row-head">${trad("Taille de l'interface")}<select id="ui-scale">${UI_SCALES.map(n => `<option value="${n}"${app.uiScale === n ? ' selected' : ''}>${n ? n + '%' : trad('Automatique (selon l\'écran)')}</option>`).join('')}</select></label>
       <label class="row-head">${trad('Taille des paroles')}<select id="lyric-size">${[80, 100, 115, 130].map(n => `<option value="${n}"${+store.get('lyricSize', 100) === n ? ' selected' : ''}>${n}%</option>`).join('')}</select></label>
       ${tg(store.get('lessMotion', false), 'id="less-motion"', 'Réduire les animations')}
     </div></div>
     <div class="card-box glass"><h2 style="margin-top:0">${trad('Qualité de lecture')}</h2>
       <div class="muted">${trad("Apple Music — le lecteur web d'Apple ne délivre pas de lossless : 256 kb/s est le maximum possible.")}</div>
-      <div class="chips" style="margin:10px 0 16px"><span class="chip${q === 'auto' ? ' on' : ''}" data-q="auto">${trad('Automatique')}</span><span class="chip${q === '256' ? ' on' : ''}" data-q="256">${trad('Haute qualité · AAC 256 kb/s')}</span><span class="chip${q === '64' ? ' on' : ''}" data-q="64">${trad('Économie de données · 64 kb/s')}</span></div>
+      <div class="chips" style="margin:10px 0 16px"><span role="button" tabindex="0" class="chip${q === 'auto' ? ' on' : ''}" data-q="auto">${trad('Automatique')}</span><span role="button" tabindex="0" class="chip${q === '256' ? ' on' : ''}" data-q="256">${trad('Haute qualité · AAC 256 kb/s')}</span><span role="button" tabindex="0" class="chip${q === '64' ? ' on' : ''}" data-q="64">${trad('Économie de données · 64 kb/s')}</span></div>
       <div class="muted">${trad("Fichiers de l'ordinateur — décodage sans perte (FLAC, ALAC, WAV, AIFF, CAF) jusqu'en 24 bits / 192 kHz.")}</div>
       <div class="stack" style="margin-top:10px">
         <label class="row-head" style="gap:10px"><span>${trad('Sortie audio')}</span><select id="dev"><option value="">${trad('Sortie par défaut de Windows')}</option>${app.devices.map(d => `<option${d === dev ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select></label>
@@ -1989,18 +2044,21 @@ const settings = {
       </div></div>
     <div class="card-box glass"><div class="row-head"><h2 style="margin:0">${trad('Égaliseur')}</h2>${tg(eq.enabled, 'id="eq-on"', eq.enabled ? 'Activé' : 'Désactivé')}</div>
       <div class="muted" style="margin:6px 0 10px">${trad("S'applique aux fichiers de votre ordinateur. Les morceaux d'Apple Music sont protégés et ne peuvent pas être modifiés.")}</div>
-      <div class="chips">${Object.keys(EQ_PRESETS).map(n => `<span class="chip" data-p="${n}">${esc(trad(n))}</span>`).join('')}</div>
+      <div class="chips">${Object.keys(EQ_PRESETS).map(n => `<span role="button" tabindex="0" class="chip" data-p="${n}">${esc(trad(n))}</span>`).join('')}</div>
       <div class="eq">${eq.gains.map((g, i) => `<div class="band"><span>${g > 0 ? '+' : ''}${g}</span><input type="range" min="-12" max="12" step="1" value="${g}" data-b="${i}"><span>${FREQS[i]}</span></div>`).join('')}
         <div class="band" style="margin-left:14px"><span>${eq.preamp}</span><input type="range" min="-12" max="12" step="1" value="${eq.preamp}" data-b="pre"><span>${trad('Gain')}</span></div></div></div>
     <div class="card-box glass"><h2 style="margin-top:0">${trad('Minuterie de mise en veille')}</h2>
-      <div class="chips">${[['0', 'Désactivée'], ['15', '15 min'], ['30', '30 min'], ['45', '45 min'], ['60', '1 h'], ['end', 'Fin du morceau']].map(([k, l]) => `<span class="chip${(k === 'end' && sleep.endOfTrack) || (k === '0' && !sleep.until && !sleep.endOfTrack) ? ' on' : ''}" data-sl="${k}">${trad(l)}</span>`).join('')}</div>
+      <div class="chips">${[['0', 'Désactivée'], ['15', '15 min'], ['30', '30 min'], ['45', '45 min'], ['60', '1 h'], ['end', 'Fin du morceau']].map(([k, l]) => `<span role="button" tabindex="0" class="chip${(k === 'end' && sleep.endOfTrack) || (k === '0' && !sleep.until && !sleep.endOfTrack) ? ' on' : ''}" data-sl="${k}">${trad(l)}</span>`).join('')}</div>
       ${sleepLeft ? `<div class="muted" style="margin-top:8px">${trad('Arrêt dans {n} min', { n: sleepLeft })}</div>` : ''}</div>
     <div class="card-box glass"><h2 style="margin-top:0">${trad('Musique sur cet ordinateur')}</h2>
       ${local.folders.map(f => `<div class="folder"><span title="${esc(f)}">${esc(f)}${local.offline.includes(f) ? ` <span class="muted">(${trad('injoignable : morceaux conservés')})</span>` : ''}</span><button class="btn small" data-rm="${esc(f)}">${trad('Retirer')}</button></div>`).join('') || `<div class="muted">${trad("Aucun dossier pour l'instant. Vous pouvez aussi glisser des dossiers dans la fenêtre.")}</div>`}
       <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn primary" id="addf">${trad('Ajouter un dossier')}</button><button class="btn" id="rescan">${trad('Réanalyser')}</button><span class="muted" id="scan-state" style="align-self:center">${tradn(local.tracks.length, '{n} morceau', '{n} morceaux')}</span></div></div>
     <div class="card-box glass"><h2 style="margin-top:0">${trad('Application')}</h2><div class="stack">
       ${tg(app.closeToTray, 'data-cfg="closeToTray"', 'Fermer la fenêtre garde la musique dans la zone de notification')}
+      ${tg(app.minimizeToTray, 'data-cfg="minimizeToTray"', 'Réduire la fenêtre la range dans la zone de notification')}
       ${tg(app.autostart, 'data-cfg="autostart"', 'Lancer Pomme au démarrage du PC')}
+      ${tg(app.rememberWindow, 'data-cfg="rememberWindow"', 'Rouvrir la fenêtre à la même place et à la même taille')}
+      ${tg(app.miniOnTop, 'data-cfg="miniOnTop"', 'Garder le mini-lecteur au premier plan')}
       ${tg(store.get('onlineLyrics', true), 'id="olyr"', 'Chercher les paroles en ligne sur LRCLIB quand Apple n\'en fournit pas (envoie le titre et l\'artiste du morceau)')}
       ${tg(app.gpu, 'data-cfg="gpu"', 'Accélération graphique : défilement fluide à 144 Hz et plus (≈ 50 Mo de plus, au prochain lancement)')}
     </div><div style="margin-top:10px"><button class="btn" id="keys-btn">${trad('Raccourcis clavier')} (?)</button></div></div>
@@ -2018,19 +2076,20 @@ const settings = {
       <details class="muted"><summary style="cursor:pointer">${trad('Identifiant de votre application Discord')}</summary>
         <label style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px">${trad("ID d'application")}
           <input id="dcid" class="field" inputmode="numeric" maxlength="24" placeholder="${trad('obligatoire pour activer le statut')}" value="${esc(app.discordId)}" style="width:220px"></label>
-        <div style="margin-top:6px">${trad("Le nom affiché (« Écoute … ») est celui de l'application sur {lien}.", { lien: '<a id="dcdev" style="text-decoration:underline">discord.com/developers</a>' })}</div></details>
+        <div style="margin-top:6px">${trad("Le nom affiché (« Écoute … ») est celui de l'application sur {lien}.", { lien: '<a id="dcdev" tabindex="0" style="text-decoration:underline">discord.com/developers</a>' })}</div></details>
     </div></div>
     <div class="card-box glass"><h2 style="margin-top:0">${trad('Compte')}</h2><button class="btn" id="acct">${trad(apple.authorized ? "Se déconnecter d'Apple Music" : 'Se connecter à Apple Music')}</button></div>
     <div class="card-box glass"><h2 style="margin-top:0">${trad('À propos')}</h2>
       <div>${trad('Pomme {version} — lecteur de musique libre (GPL-3.0), créé par <b>jeremdevgit</b>.', { version: esc(app.version) })}</div>
       <div class="muted">${trad("Pomme n'est ni affilié ni approuvé par Apple. Apple Music est une marque d'Apple Inc. Un abonnement Apple Music est nécessaire pour écouter son catalogue.")}</div>
-      <div class="muted">${trad('Paroles : Apple Music et {lien}.', { lien: '<a id="lrclib" style="text-decoration:underline">LRCLIB</a>' })}</div></div>
+      <div class="muted">${trad('Paroles : Apple Music et {lien}.', { lien: '<a id="lrclib" tabindex="0" style="text-decoration:underline">LRCLIB</a>' })}</div></div>
     <div class="card-box glass"><h2 style="margin-top:0">${trad('Mes autres logiciels')}</h2>
       <div class="muted" style="margin-bottom:10px">${trad('Libres, gratuits et sans publicité. Chaque bouton ouvre la page de téléchargement officielle sur GitHub.')}</div>
       <div class="stack">${MY_APPS.map((m, i) => `<div class="folder"><span><b>${esc(m.t)}</b> <span class="muted">· ${esc(trad(m.os))} — ${esc(trad(m.d))}</span></span><button class="btn small" data-app="${i}">${trad('Télécharger')}</button></div>`).join('')}</div>
       <div style="margin-top:12px"><button class="btn" id="gh-profile">${trad('Tous mes logiciels sur GitHub')}</button></div></div>`;
     menusLangues(v);
     $('#theme').onchange = e => { store.set('theme', e.target.value); appearance.apply(); };
+    $('#ui-scale').onchange = e => { app.uiScale = +e.target.value; native('config', { uiScale: app.uiScale }); };
     $('#lyric-size').onchange = e => { store.set('lyricSize', +e.target.value); appearance.apply(); lyrics.recenter(); };
     $('#less-motion').onclick = () => { store.set('lessMotion', !store.get('lessMotion', false)); appearance.apply(); this.render(v); };
     $('#eq-on').onclick = () => { eq.enabled = !eq.enabled; this.sendEq(); this.render(v); };
@@ -2062,6 +2121,7 @@ const settings = {
     $$('[data-app]', v).forEach(b => b.onclick = () => native('openExternal', { url: MY_APPS[+b.dataset.app].url }));
     $('#gh-profile').onclick = () => native('openExternal', { url: 'https://github.com/jeremdevgit' });
     if (!app.devices.length) native('audio.devices');
+    if (refocus) $(refocus, v)?.focus();
   },
 };
 
@@ -2070,7 +2130,7 @@ window.pomme = {
   recv(m) {
     switch (m.type) {
       case 'config':
-        Object.assign(app, { closeToTray: m.closeToTray, autostart: m.autostart, gpu: m.gpu, discord: m.discord, discordId: m.discordId || '', autoUpdate: m.autoUpdate !== false, version: m.version });
+        Object.assign(app, { closeToTray: m.closeToTray, autostart: m.autostart, gpu: m.gpu, discord: m.discord, discordId: m.discordId || '', autoUpdate: m.autoUpdate !== false, uiScale: +m.uiScale || 0, rememberWindow: m.rememberWindow !== false, miniOnTop: m.miniOnTop !== false, minimizeToTray: !!m.minimizeToTray, version: m.version });
         native('audio.fade', { secs: fadeSeconds(store.get('fade', 0)) });
         if (router.view === 'settings') router.render();
         break;
@@ -2094,6 +2154,9 @@ window.pomme = {
           all = part; local.streams.delete(m.seq);
         }
         local.tracks = all; local.folders = m.folders || []; local.offline = m.offline || []; local.index = null;
+        local.items = null; local.albums = null; local.artists = null;
+        // index reconstruit : un morceau retiré de la bibliothèque n'y reste pas (seuls les fichiers glissés s'ajoutent)
+        local.byId = new Map(local.dropped);
         for (const t of local.tracks) local.byId.set(t.id, t);
         local.scanning = false;
         session.restoreLocal();
@@ -2101,7 +2164,7 @@ window.pomme = {
         break;
       }
       case 'dropped':
-        for (const t of m.tracks || []) local.byId.set(t.id, t);
+        for (const t of m.tracks || []) { local.byId.set(t.id, t); local.dropped.set(t.id, t); }
         if (m.ids?.length) { player.playLocal(m.ids, 0); toast(m.ids.length > 1 ? trad('{n} fichiers en lecture', { n: m.ids.length }) : 'Lecture du fichier'); }
         break;
       case 'scanProgress':
@@ -2225,6 +2288,13 @@ function bind() {
   for (const bar of $$('.bar')) bar.addEventListener('click', e => { const r = bar.getBoundingClientRect(); const d = ui.duration || player.current()?.duration || 0; if (d) player.seek(((e.clientX - r.left) / r.width) * d); });
   addEventListener('keydown', e => {
     if ($('#network-dialog').open || $('#keys-dialog').open) return;
+    // clavier : Entrée ou Espace activent la carte, la puce, l'interrupteur ou le lien qui a le focus ;
+    // sur un bouton, ces touches appartiennent au bouton (et ne lancent plus aussi lecture/pause)
+    if (e.key === 'Enter' || e.key === ' ') {
+      const t = e.target;
+      if (t.matches?.('[tabindex="0"]') && !/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(t.tagName)) { e.preventDefault(); t.click(); return; }
+      if (t.closest?.('button, summary, a[href]')) return;
+    }
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') { if (e.key === 'Escape') e.target.blur(); return; }
     if (e.key === 'Escape') { if (fullscreen.on) fullscreen.close(); else if (mini.on) mini.set(false); else menu.close(); }
     else if (e.code === 'Space') { e.preventDefault(); player.toggle(); }

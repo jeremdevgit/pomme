@@ -18,15 +18,9 @@ fn main() {
         }
         res.set_icon(ico.to_str().unwrap());
         res.set("ProductName", "Pomme");
-        res.set(
-            "FileDescription",
-            "Pomme - lecteur Apple Music et musique locale",
-        );
+        res.set("FileDescription", "Pomme - lecteur Apple Music et musique locale");
         res.set("CompanyName", "jeremdevgit");
-        res.set(
-            "LegalCopyright",
-            "Copyright (C) 2026 jeremdevgit - logiciel libre sous licence GPL-3.0-or-later",
-        );
+        res.set("LegalCopyright", "Copyright (C) 2026 jeremdevgit - logiciel libre sous licence GPL-3.0-or-later");
         res.set_manifest(
             r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
 <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>

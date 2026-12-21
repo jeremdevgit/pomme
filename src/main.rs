@@ -75,7 +75,10 @@ pub fn post(e: UserEvent) {
 fn browser_args(gpu: bool) -> String {
     // carte graphique, réseau et audio dans le processus principal du moteur :
     // 5 processus au lieu de 7 et ≈ 60 Mo de moins, défilement fluide à 144 Hz
-    let mut a = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,msEdgeTranslate,AutofillServerCommunication,OptimizationHints,msEdgeShoppingAssistant,AudioServiceOutOfProcess --enable-features=NetworkServiceInProcess2 --in-process-gpu --autoplay-policy=no-user-gesture-required".to_string();
+    // CalculateNativeWinOcclusion : le moteur croit parfois la fenêtre masquée pendant un
+    // déplacement (ou juste après l'avoir activée) et jette son image : écran vide le temps d'en
+    // redessiner une. La vue est déjà mise en veille explicitement quand Pomme est caché.
+    let mut a = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,msEdgeTranslate,AutofillServerCommunication,OptimizationHints,msEdgeShoppingAssistant,AudioServiceOutOfProcess,CalculateNativeWinOcclusion --enable-features=NetworkServiceInProcess2 --in-process-gpu --autoplay-policy=no-user-gesture-required".to_string();
     if !gpu {
         a.push_str(" --disable-gpu");
     }
@@ -264,23 +267,48 @@ fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let _ = PROXY.set(Mutex::new(proxy.clone()));
-    let mut tray = if cfg.close_to_tray { make_tray() } else { None };
+    let mut tray = if wants_tray(&cfg) { make_tray() } else { None };
     let window = WindowBuilder::new()
         .with_title("Pomme")
         .with_inner_size(tao::dpi::LogicalSize::new(1240.0, 800.0))
         .with_min_inner_size(tao::dpi::LogicalSize::new(320.0, 300.0))
         .with_window_icon(assets::window_icon())
+        // fond de la fenêtre peint de la couleur de l'interface (WM_ERASEBKGND) : sans lui, toute
+        // zone pas encore redessinée par le moteur web apparaît en blanc
+        .with_background_color(BACKGROUND)
         .with_visible(false)
         .build(&event_loop)
         .expect("fenêtre");
     let hwnd = window.hwnd() as isize;
     glass::apply(hwnd);
+    UI_SCALE.store(cfg.ui_scale, std::sync::atomic::Ordering::Relaxed);
+    MINI_ON_TOP.store(cfg.mini_on_top, std::sync::atomic::Ordering::Relaxed);
+    // position et taille mémorisées, si l'écran qui les accueillait est toujours là
+    let mut maximize_on_show = false;
+    if let Some(g) = cfg.window.filter(|_| cfg.remember_window) {
+        let screens: Vec<(i32, i32, u32, u32)> = window
+            .available_monitors()
+            .map(|m| {
+                (
+                    m.position().x,
+                    m.position().y,
+                    m.size().width,
+                    m.size().height,
+                )
+            })
+            .collect();
+        if config::geom_visible(&g, &screens) {
+            window.set_outer_position(tao::dpi::PhysicalPosition::new(g.x, g.y));
+            window.set_inner_size(tao::dpi::PhysicalSize::new(g.w, g.h));
+            maximize_on_show = g.maximized;
+        }
+    }
 
     let mut ctx = wry::WebContext::new(Some(data_dir().join("WebView2")));
     let ipc_proxy = proxy.clone();
     let webview = WebViewBuilder::new_with_web_context(&mut ctx)
         .with_url("about:blank")
-        .with_background_color((13, 14, 22, 255))
+        .with_background_color(BACKGROUND)
         .with_devtools(cfg!(debug_assertions))
         .with_additional_browser_args(&browser_args(cfg.gpu))
         // la vue principale ne quitte jamais l'interface de Pomme
@@ -354,8 +382,16 @@ fn main() {
     }
 
     let mut shown = false;
+    // enregistrement de la position de la fenêtre une seconde après le dernier déplacement
+    let mut save_at: Option<std::time::Instant> = None;
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
+        let mut show = |window: &tao::window::Window| {
+            window.set_visible(true);
+            if std::mem::take(&mut maximize_on_show) {
+                window.set_maximized(true);
+            }
+        };
         match event {
             Event::NewEvents(StartCause::Init) => {}
             Event::UserEvent(UserEvent::Ipc(msg)) => {
@@ -381,7 +417,7 @@ fn main() {
                 }
                 if v["cmd"] == "ready" && !shown && !minimized && std::env::var_os("POMME_TEST").is_none() {
                     // la fenêtre n'apparaît qu'une fois l'interface dessinée
-                    window.set_visible(true);
+                    show(&window);
                     shown = true;
                 }
                 if v["cmd"] == "config" {
@@ -392,11 +428,6 @@ fn main() {
                     }
                     if let Some(b) = v["closeToTray"].as_bool() {
                         cfg.close_to_tray = b;
-                        if b && tray.is_none() {
-                            tray = make_tray();
-                        } else if !b {
-                            tray = None;
-                        }
                     }
                     if let Some(b) = v["gpu"].as_bool() {
                         cfg.gpu = b;
@@ -404,6 +435,33 @@ fn main() {
                     if let Some(b) = v["autoUpdate"].as_bool() {
                         cfg.auto_update = b;
                         AUTO_UPDATE.store(b, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    if let Some(n) = v["uiScale"].as_u64() {
+                        cfg.ui_scale = config::valid_scale(n.min(u32::MAX as u64) as u32);
+                        UI_SCALE.store(cfg.ui_scale, std::sync::atomic::Ordering::Relaxed);
+                        auto_zoom(&window, &webview);
+                    }
+                    if let Some(b) = v["rememberWindow"].as_bool() {
+                        cfg.remember_window = b;
+                        if !b {
+                            cfg.window = None;
+                        }
+                    }
+                    if let Some(b) = v["miniOnTop"].as_bool() {
+                        cfg.mini_on_top = b;
+                        MINI_ON_TOP.store(b, std::sync::atomic::Ordering::Relaxed);
+                        if MINI.load(std::sync::atomic::Ordering::Relaxed) {
+                            window.set_always_on_top(b);
+                        }
+                    }
+                    if let Some(b) = v["minimizeToTray"].as_bool() {
+                        cfg.minimize_to_tray = b;
+                    }
+                    // icône de la zone de notification : présente si l'un des deux réglages s'en sert
+                    if wants_tray(&cfg) && tray.is_none() {
+                        tray = make_tray();
+                    } else if !wants_tray(&cfg) {
+                        tray = None;
                     }
                     if let Some(b) = v["discord"].as_bool() {
                         cfg.discord = b;
@@ -430,7 +488,7 @@ fn main() {
                     let c = &cfg;
                     let _ = webview.evaluate_script(&format!(
                         "window.pomme&&pomme.recv({})",
-                        json!({ "type": "config", "gpu": c.gpu, "closeToTray": c.close_to_tray, "autostart": c.autostart, "discord": c.discord, "discordId": c.discord_id, "autoUpdate": c.auto_update, "version": env!("CARGO_PKG_VERSION") })
+                        json!({ "type": "config", "gpu": c.gpu, "closeToTray": c.close_to_tray, "autostart": c.autostart, "discord": c.discord, "discordId": c.discord_id, "autoUpdate": c.auto_update, "uiScale": c.ui_scale, "rememberWindow": c.remember_window, "miniOnTop": c.mini_on_top, "minimizeToTray": c.minimize_to_tray, "version": env!("CARGO_PKG_VERSION") })
                     ));
                 }
                 handle(&v, &webview, &engine, &library, &mut controls, &proxy, &window);
@@ -461,6 +519,14 @@ fn main() {
                 // réduite : mémoire réduite, la musique continue
                 let hidden = size.width == 0 || size.height == 0 || window.is_minimized();
                 let _ = webview.set_memory_usage_level(if hidden { MemoryUsageLevel::Low } else { MemoryUsageLevel::Normal });
+                if hidden && window.is_minimized() && cfg.minimize_to_tray && tray.is_some() && window.is_visible() {
+                    // réduite dans la zone de notification : rendu suspendu, rouverte par l'icône
+                    window.set_visible(false);
+                    let _ = webview.set_visible(false);
+                }
+                if remember_geometry(&window, &mut cfg) {
+                    save_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
+                }
             }
             // passage sur un autre écran (taille, orientation ou échelle différentes) : la vue suit la fenêtre
             Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { new_inner_size, .. }, .. } => {
@@ -468,16 +534,20 @@ fn main() {
                 auth::relayout(hwnd);
                 auto_zoom(&window, &webview);
             }
+            // Déplacement : wry signale déjà la nouvelle position au moteur web
+            // (NotifyParentWindowPositionChanged sur WM_MOVE). Ne pas redimensionner la vue ici :
+            // SetBounds + SetWindowPos à chaque pixel pendant la boucle de déplacement de Windows
+            // faisait refaire l'image du moteur et laissait voir la fenêtre vide.
             Event::WindowEvent { event: WindowEvent::Moved(_), .. } => {
-                let size = window.inner_size();
-                if size.width > 0 && size.height > 0 {
-                    fit(&webview, size);
-                }
+                // changement d'écran : échelle de l'interface (rien n'est fait si elle ne change pas)
                 auto_zoom(&window, &webview);
+                if remember_geometry(&window, &mut cfg) {
+                    save_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
+                }
             }
             Event::UserEvent(UserEvent::Tray(action)) => match action {
                 "open" => {
-                    window.set_visible(true);
+                    show(&window);
                     window.set_minimized(false);
                     window.set_focus();
                     shown = true;
@@ -486,6 +556,7 @@ fn main() {
                 }
                 "quit" => {
                     engine.send(AudioCmd::Stop);
+                    cfg.save();
                     tray = None;
                     *flow = ControlFlow::Exit;
                 }
@@ -494,7 +565,7 @@ fn main() {
                 }
             },
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                if tray.is_some() {
+                if cfg.close_to_tray && tray.is_some() {
                     // la musique continue : rendu suspendu, mémoire minimale
                     window.set_visible(false);
                     let _ = webview.set_visible(false);
@@ -503,10 +574,75 @@ fn main() {
                     engine.send(AudioCmd::Stop);
                     *flow = ControlFlow::Exit;
                 }
+                cfg.save();
+                save_at = None;
             }
             _ => {}
         }
+        // position de la fenêtre enregistrée une fois le déplacement terminé (pas à chaque pixel)
+        if let Some(t) = save_at {
+            if std::time::Instant::now() >= t {
+                cfg.save();
+                save_at = None;
+            } else if *flow == ControlFlow::Wait {
+                *flow = ControlFlow::WaitUntil(t);
+            }
+        }
     });
+}
+
+/// L'icône de la zone de notification sert à rouvrir Pomme fermé ou réduit dans la zone.
+fn wants_tray(c: &config::Config) -> bool {
+    c.close_to_tray || c.minimize_to_tray
+}
+
+/// Couleur de fond de l'interface (--base dans ui/style.css) : fenêtre et moteur web.
+const BACKGROUND: (u8, u8, u8, u8) = (13, 14, 22, 255);
+
+/// Taille de l'interface choisie (en %, 0 : automatique).
+static UI_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Mini-lecteur affiché, et réglage « au premier plan ».
+static MINI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static MINI_ON_TOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Note la position et la taille de la fenêtre « normale » (ni réduite, ni mini-lecteur ; agrandie :
+/// seul l'état est noté, la taille d'avant reste celle qui sera rétablie). Vrai si elles ont changé.
+fn remember_geometry(window: &tao::window::Window, cfg: &mut config::Config) -> bool {
+    if !cfg.remember_window
+        || !window.is_visible()
+        || window.is_minimized()
+        || MINI.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return false;
+    }
+    let maximized = window.is_maximized();
+    let next = match (maximized, cfg.window) {
+        (true, Some(g)) => config::WindowGeom {
+            maximized: true,
+            ..g
+        },
+        (true, None) => return false,
+        (false, _) => {
+            let (Ok(p), s) = (window.outer_position(), window.inner_size()) else {
+                return false;
+            };
+            if s.width == 0 || s.height == 0 {
+                return false;
+            }
+            config::WindowGeom {
+                x: p.x,
+                y: p.y,
+                w: s.width,
+                h: s.height,
+                maximized: false,
+            }
+        }
+    };
+    if cfg.window == Some(next) {
+        return false;
+    }
+    cfg.window = Some(next);
+    true
 }
 
 /// Journal de test (POMME_TEST) : %TEMP%\pomme_test.log
@@ -531,17 +667,26 @@ fn auto_zoom(window: &tao::window::Window, webview: &wry::WebView) {
     };
     let s = m.size().to_logical::<f64>(m.scale_factor());
     let short = s.width.min(s.height);
-    let z = if short >= 2000.0 {
+    let auto = if short >= 2000.0 {
         1.4
     } else if short >= 1400.0 {
         1.15
     } else {
         1.0
     };
+    let z = zoom_for(UI_SCALE.load(std::sync::atomic::Ordering::Relaxed), auto);
     let mut cur = ZOOM.lock().unwrap();
     if (*cur - z).abs() > 0.001 {
         *cur = z;
         let _ = webview.zoom(z);
+    }
+}
+
+/// Zoom du moteur web : taille choisie dans les réglages, sinon l'échelle automatique de l'écran.
+fn zoom_for(scale: u32, auto: f64) -> f64 {
+    match config::valid_scale(scale) {
+        0 => auto,
+        n => n as f64 / 100.0,
     }
 }
 
@@ -560,14 +705,15 @@ fn fit(webview: &wry::WebView, size: tao::dpi::PhysicalSize<u32>) {
 /// l'état agrandi) est rétablie en sortant.
 fn mini(window: &tao::window::Window, on: bool) {
     static PREV: Mutex<Option<(tao::dpi::PhysicalSize<u32>, bool)>> = Mutex::new(None);
-    let mut prev = PREV.lock().unwrap();
+    let mut prev = PREV.lock().unwrap_or_else(|e| e.into_inner());
+    MINI.store(on, std::sync::atomic::Ordering::Relaxed);
     if on {
         if prev.is_none() {
             *prev = Some((window.inner_size(), window.is_maximized()));
         }
         window.set_maximized(false);
         window.set_inner_size(tao::dpi::LogicalSize::new(340.0, 380.0));
-        window.set_always_on_top(true);
+        window.set_always_on_top(MINI_ON_TOP.load(std::sync::atomic::Ordering::Relaxed));
     } else {
         window.set_always_on_top(false);
         if let Some((s, maximized)) = prev.take() {
@@ -932,5 +1078,46 @@ fn handle(
             let _ = webview;
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Garde statique contre le retour de l'écran blanc pendant le déplacement de la fenêtre.
+    #[test]
+    fn deplacement_sans_redimensionner_la_vue_et_fond_assorti() {
+        let src = include_str!("main.rs");
+        let moved = src
+            .find("WindowEvent::Moved(_)")
+            .expect("gestion du déplacement");
+        let arm = &src[moved..moved + src[moved..].find("\n            }").unwrap()];
+        assert!(
+            !arm.contains("fit("),
+            "pas de SetBounds à chaque déplacement"
+        );
+        assert!(
+            !arm.contains("set_bounds"),
+            "pas de SetBounds à chaque déplacement"
+        );
+        // fenêtre et moteur web peints de la couleur de l'interface
+        assert_eq!(src.matches(".with_background_color(BACKGROUND)").count(), 2);
+        let css = include_str!("../ui/style.css");
+        let (r, g, b, _) = BACKGROUND;
+        assert!(
+            css.contains(&format!("--base: #{r:02x}{g:02x}{b:02x};")),
+            "BACKGROUND = --base de style.css"
+        );
+        assert!(browser_args(true).contains("CalculateNativeWinOcclusion"));
+    }
+
+    #[test]
+    fn taille_de_l_interface() {
+        assert_eq!(zoom_for(0, 1.15), 1.15);
+        assert_eq!(zoom_for(125, 1.4), 1.25);
+        assert_eq!(zoom_for(80, 1.0), 0.8);
+        // valeur inconnue (fichier modifié à la main) : automatique
+        assert_eq!(zoom_for(7, 1.4), 1.4);
     }
 }

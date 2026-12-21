@@ -121,6 +121,9 @@ h2 { font: 650 clamp(16px, 2vw, 19px) "Segoe UI Variable Display", "Segoe UI", s
 .shelf { display: grid; grid-auto-flow: column; grid-auto-columns: clamp(130px, 17cqi, 172px); gap: 16px; overflow-x: auto; overflow-y: hidden; padding-bottom: 8px; overscroll-behavior-x: contain; }
 .section { content-visibility: auto; contain-intrinsic-size: auto 300px; }
 .card { cursor: pointer; min-width: 0; }
+/* grandes grilles (milliers d'albums ou d'artistes) : les cartes hors de l'écran ne sont ni mises en
+   page ni dessinées tant qu'on n'approche pas d'elles ; la hauteur estimée garde la barre de défilement juste */
+.grid > .card { content-visibility: auto; contain-intrinsic-size: auto 150px auto 215px; }
 .card .art { position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: linear-gradient(135deg, rgba(250, 45, 98, .25), rgba(140, 92, 255, .25)); outline: 1px solid var(--line); outline-offset: -1px; }
 .card.round .art { border-radius: 50%; }
 .card img { width: 100%; height: 100%; object-fit: cover; }
@@ -437,6 +440,7 @@ body[data-theme=contrast] .lyrics .l.on { color: #fff; }
 .fullscreen-volume { width: min(100%, 360px); justify-content: center; }
 .fullscreen-volume [type=range] { flex: 1; min-width: 50px; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.card:focus-visible, .chip:focus-visible, .toggle:focus-visible, #nav a:focus-visible, summary:focus-visible, a[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
 body.less-motion * { transition: none !important; scroll-behavior: auto !important; }
 @media (max-width: 900px) {
   .vol.open .volume-number { display: block; position: absolute; right: 0; bottom: 75px; background: #20212f; }

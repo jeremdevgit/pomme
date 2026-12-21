@@ -1,6 +1,6 @@
 [package]
 name = "pomme"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Pomme : lecteur Apple Music et fichiers locaux, léger et fluide"
@@ -25,14 +25,14 @@ windows = { version = "0.62", features = [
 symphonia = { version = "0.6", default-features = false, features = ["flac", "alac", "mp1", "mp2", "mp3", "aac", "adpcm", "isomp4", "mkv", "caf", "wav", "pcm", "ogg", "vorbis", "aiff"] }
 cpal = "0.18"
 rubato = "5"
-lofty = "0.25"
+lofty = "0.26"
 souvlaki = "0.9"
 # ureq 3.6 prend aws-lc-rs (bibliothèque C, chemins de compilation dans le binaire) par défaut :
 # on garde ring, fourni explicitement via `net::tls()`.
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 semver = "1"
-minisign-verify = "0.2"
+minisign-verify = "0.3"
 base64 = "0.23"
 notify = "9"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
@@ -57,7 +57,7 @@ strip = true
 
 [target.'cfg(windows)'.dependencies]
 mdns-sd = "0.22"
-cidermill-airplay = "0.2"
+cidermill-airplay = "0.6"
 wasapi = "0.28"
 native-tls = "0.2"
 getrandom = "0.4"
