@@ -31,7 +31,7 @@ Apple Music and your own audio files in the same window, in an app of about ten 
 - **Your music files**: FLAC, ALAC, MP3, AAC/M4A, Ogg Vorbis, WAV, AIFF, CAF, MKA… with artwork, albums and artists; drag and drop; high-resolution playback.
 - Full-screen **synced lyrics** (Apple Music; for local songs, a `.lrc` file next to the song or embedded lyrics first, then LRCLIB — can be turned off).
 - 10-band **equalizer** with presets, volume normalization, audio output choice, playback quality.
-- **Mini player**, sleep timer, media keys and Windows controls, notification area, launch at startup.
+- **Mini player**, sleep timer, media keys and Windows controls, notification area, launch at startup, adjustable interface size, window reopened where you left it, keyboard navigation.
 - Optional **Discord status** and **network streaming** to a compatible receiver on the same network (Windows 11).
 - **Fast library**: incremental scan (only changed files are re-read), folder watching, cached cover thumbnails, 50,000 songs without slowdown; **editable queue** (drag and drop, remove, "play next"), adjustable **crossfade** (0–12 s), **recently played**, combined Apple Music + local search, keyboard shortcuts (`?` key).
 
