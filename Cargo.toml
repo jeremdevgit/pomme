@@ -56,7 +56,7 @@ panic = "unwind"
 strip = true
 
 [target.'cfg(windows)'.dependencies]
-mdns-sd = "0.22"
+mdns-sd = "0.23"
 cidermill-airplay = "0.6"
 wasapi = "0.28"
 native-tls = "0.2"
