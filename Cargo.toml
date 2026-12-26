@@ -57,7 +57,7 @@ strip = true
 
 [target.'cfg(windows)'.dependencies]
 mdns-sd = "0.22"
-cidermill-airplay = "0.6"
+cidermill-airplay = "0.10"
 wasapi = "0.28"
 native-tls = "0.2"
 getrandom = "0.4"
